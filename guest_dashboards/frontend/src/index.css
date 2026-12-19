@@ -1,0 +1,61 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  html {
+    -webkit-tap-highlight-color: transparent;
+  }
+}
+
+/* Pleated cellular shade fabric texture for TDBU & standard blinds */
+.shade-pleats-light {
+  background-image: repeating-linear-gradient(
+    to bottom,
+    #f8fafc 0px,
+    #f8fafc 7px,
+    #e2e8f0 8px,
+    #f1f5f9 9px
+  );
+}
+
+.shade-pleats-dark {
+  background-image: repeating-linear-gradient(
+    to bottom,
+    #e2e8f0 0px,
+    #e2e8f0 7px,
+    #cbd5e1 8px,
+    #d8e0ea 9px
+  );
+}
+
+/* Smooth architectural range slider */
+input[type='range'].studio-slider {
+  -webkit-appearance: none;
+  appearance: none;
+  height: 10px;
+  border-radius: 9999px;
+  outline: none;
+}
+
+input[type='range'].studio-slider::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 24px;
+  height: 24px;
+  border-radius: 9999px;
+  background: #ffffff;
+  border: 2px solid rgba(15, 23, 42, 0.14);
+  box-shadow: 0 2px 8px rgba(15, 23, 42, 0.22);
+  cursor: pointer;
+}
+
+input[type='range'].studio-slider::-moz-range-thumb {
+  width: 24px;
+  height: 24px;
+  border-radius: 9999px;
+  background: #ffffff;
+  border: 2px solid rgba(15, 23, 42, 0.14);
+  box-shadow: 0 2px 8px rgba(15, 23, 42, 0.22);
+  cursor: pointer;
+}

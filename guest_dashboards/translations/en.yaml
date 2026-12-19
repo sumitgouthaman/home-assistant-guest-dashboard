@@ -1,0 +1,19 @@
+configuration:
+  log_level:
+    name: Log level
+    description: Controls backend log verbosity.
+  ha_token:
+    name: Home Assistant Token (optional)
+    description: >-
+      Optional Long-Lived Access Token for a dedicated non-admin Home Assistant
+      user. Leave empty to use the Supervisor token automatically.
+  default_guest_scheme:
+    name: Default guest URL scheme
+    description: URL scheme (https or http) used when generating QR codes and links.
+  trust_proxy_headers:
+    name: Trust proxy headers
+    description: >-
+      Read X-Forwarded-For from your reverse proxy (e.g. Nginx Proxy Manager) for
+      activity logs and rate limiting.
+network:
+  8124/tcp: Guest dashboards HTTP port (point Nginx Proxy Manager here)
