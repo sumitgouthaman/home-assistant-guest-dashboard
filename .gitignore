@@ -1,0 +1,18 @@
+# Rust
+guest_dashboards/backend/target/
+
+# Node / Frontend
+guest_dashboards/frontend/node_modules/
+guest_dashboards/frontend/dist/
+
+# Local runtime data
+data/
+*.db
+*.db-shm
+*.db-wal
+
+# OS / Editor
+.DS_Store
+.vscode/
+.idea/
+*.log
