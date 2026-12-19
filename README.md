@@ -21,8 +21,7 @@ Built with a **Rust (Axum + Tokio + SQLite)** backend and a **React + TypeScript
    https://github.com/sumitgouthaman/home-assistant-guest-dashboard
    ```
 3. Install **Guest Dashboards**, start it, and open **Guest Dashboards** in the sidebar.
-   - Out of the box, Home Assistant OS builds the add-on container locally on your HA device when you click **Install**.
-   - **Optional prebuilt multi-arch (`amd64`/`arm64`) GHCR images:** copy [`docs/github-actions-build.yml`](docs/github-actions-build.yml) to `.github/workflows/build.yml` in the GitHub UI (to enable automated tests, smoke test, and GHCR pushes) and uncomment `image:` in `guest_dashboards/config.yaml`.
+   - Multi-arch (`amd64`/`arm64`) container images are automatically built and published to GHCR on commits to `main`.
 4. See [guest_dashboards/DOCS.md](guest_dashboards/DOCS.md) for Nginx Proxy Manager setup and options.
 
 ## Local Development (Mock Mode)

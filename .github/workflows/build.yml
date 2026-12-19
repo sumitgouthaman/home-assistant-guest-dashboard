@@ -2,11 +2,7 @@ name: Build and Publish HA Guest Dashboards
 
 on:
   push:
-    branches: ["main", "feat/**"]
-    tags: ["v*"]
-  pull_request:
-    branches: ["main", "feat/**"]
-  workflow_dispatch:
+    branches: ["main"]
 
 env:
   REGISTRY: ghcr.io
@@ -44,17 +40,15 @@ jobs:
       - name: Run backend tests and build release binary
         working-directory: guest_dashboards/backend
         run: |
-          set -o pipefail
-          if ! cargo test --message-format=short 2>&1 | tee /tmp/cargo.log; then
-            grep -E "error(\[E[0-9]+\])?:|FAILED|panicked at" /tmp/cargo.log | head -30 | while IFS= read -r line; do
-              echo "::error::${line}"
-            done
+          if ! cargo test > /tmp/cargo.log 2>&1; then
+            cat /tmp/cargo.log
+            python3 -c 's=open("/tmp/cargo.log").read()[-3000:].replace("%","%25").replace("\r","%0D").replace("\n","%0A"); print(f"::error::{s}")'
             exit 1
           fi
-          if ! cargo build --release --message-format=short 2>&1 | tee /tmp/cargo-release.log; then
-            grep -E "error(\[E[0-9]+\])?:" /tmp/cargo-release.log | head -30 | while IFS= read -r line; do
-              echo "::error::${line}"
-            done
+          cat /tmp/cargo.log
+          if ! cargo build --release > /tmp/cargo-release.log 2>&1; then
+            cat /tmp/cargo-release.log
+            python3 -c 's=open("/tmp/cargo-release.log").read()[-3000:].replace("%","%25").replace("\r","%0D").replace("\n","%0A"); print(f"::error::{s}")'
             exit 1
           fi
 
@@ -102,7 +96,6 @@ jobs:
 
   docker:
     needs: test
-    if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     permissions:
       contents: read

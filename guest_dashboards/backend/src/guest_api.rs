@@ -11,7 +11,7 @@ use crate::security::{
 use crate::tdbu;
 use axum::{
     extract::{ConnectInfo, State},
-    http::{header, HeaderMap, StatusCode},
+    http::{header, Extensions, HeaderMap, StatusCode},
     response::{
         sse::{Event, KeepAlive, Sse},
         Html, IntoResponse, Response,
@@ -227,7 +227,7 @@ async fn serve_manifest(State(state): State<AppState>, headers: HeaderMap) -> Re
 async fn auth_pin(
     State(state): State<AppState>,
     headers: HeaderMap,
-    connect_info: Option<ConnectInfo<SocketAddr>>,
+    extensions: Extensions,
     Json(req): Json<PinAuthRequest>,
 ) -> Response {
     let dash = match resolve_dashboard(&state, &headers, false, false) {
@@ -235,7 +235,7 @@ async fn auth_pin(
         ResolvedDashboard::Err(resp) => return resp,
     };
 
-    let ip = client_ip_from_request(&state, &headers, connect_info.as_ref());
+    let ip = client_ip_from_request(&state, &headers, extensions.get::<ConnectInfo<SocketAddr>>());
     if !state.pin_limiter.allow(&format!("{}:{}", dash.id, ip)) {
         return (
             StatusCode::TOO_MANY_REQUESTS,
@@ -372,7 +372,7 @@ async fn stream_updates(
 async fn handle_action(
     State(state): State<AppState>,
     headers: HeaderMap,
-    connect_info: Option<ConnectInfo<SocketAddr>>,
+    extensions: Extensions,
     Json(req): Json<GuestActionRequest>,
 ) -> Response {
     let dash = match resolve_dashboard(&state, &headers, true, false) {
@@ -380,7 +380,7 @@ async fn handle_action(
         ResolvedDashboard::Err(resp) => return resp,
     };
 
-    let ip = client_ip_from_request(&state, &headers, connect_info.as_ref());
+    let ip = client_ip_from_request(&state, &headers, extensions.get::<ConnectInfo<SocketAddr>>());
     if !state.action_limiter.allow(&format!("{}:{}", dash.id, ip)) {
         return (
             StatusCode::TOO_MANY_REQUESTS,
@@ -419,7 +419,7 @@ async fn handle_action(
 async fn handle_section_action(
     State(state): State<AppState>,
     headers: HeaderMap,
-    connect_info: Option<ConnectInfo<SocketAddr>>,
+    extensions: Extensions,
     Json(req): Json<GuestSectionActionRequest>,
 ) -> Response {
     let dash = match resolve_dashboard(&state, &headers, true, false) {
@@ -427,7 +427,7 @@ async fn handle_section_action(
         ResolvedDashboard::Err(resp) => return resp,
     };
 
-    let ip = client_ip_from_request(&state, &headers, connect_info.as_ref());
+    let ip = client_ip_from_request(&state, &headers, extensions.get::<ConnectInfo<SocketAddr>>());
     if !state.action_limiter.allow(&format!("{}:{}", dash.id, ip)) {
         return (
             StatusCode::TOO_MANY_REQUESTS,

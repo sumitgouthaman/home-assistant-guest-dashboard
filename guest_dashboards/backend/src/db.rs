@@ -40,6 +40,7 @@ impl Database {
     }
 
     #[cfg(test)]
+    #[allow(dead_code)]
     pub fn open_in_memory() -> Result<Self, DbError> {
         let conn = Connection::open_in_memory()?;
         Self::init_conn(conn)

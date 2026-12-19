@@ -6,6 +6,7 @@ use ha_guest_dashboards::{
     ha::{live::LiveHaBackend, mock::MockHaBackend, HaBackend},
     security::RateLimiter,
 };
+use std::future::IntoFuture;
 use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::Duration;
@@ -76,12 +77,12 @@ async fn main() {
     );
 
     tokio::select! {
-        r = admin_srv => {
+        r = admin_srv.into_future() => {
             if let Err(e) = r {
                 tracing::error!(error = %e, "Admin server exited with error");
             }
         }
-        r = guest_srv => {
+        r = guest_srv.into_future() => {
             if let Err(e) = r {
                 tracing::error!(error = %e, "Guest server exited with error");
             }

@@ -3,8 +3,7 @@ version: "0.1.0"
 slug: "guest_dashboards"
 description: "Host-routed guest dashboards for lamps, smart plugs, and Motionblinds (including TDBU)"
 url: "https://github.com/sumitgouthaman/home-assistant-guest-dashboard"
-# Uncomment after adding .github/workflows/build.yml on GitHub to pull prebuilt multi-arch GHCR images:
-# image: "ghcr.io/sumitgouthaman/home-assistant-guest-dashboard"
+image: "ghcr.io/sumitgouthaman/home-assistant-guest-dashboard"
 arch:
   - amd64
   - aarch64
