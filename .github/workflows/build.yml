@@ -44,8 +44,19 @@ jobs:
       - name: Run backend tests and build release binary
         working-directory: guest_dashboards/backend
         run: |
-          cargo test
-          cargo build --release
+          set -o pipefail
+          if ! cargo test --message-format=short 2>&1 | tee /tmp/cargo.log; then
+            grep -E "error(\[E[0-9]+\])?:|FAILED|panicked at" /tmp/cargo.log | head -30 | while IFS= read -r line; do
+              echo "::error::${line}"
+            done
+            exit 1
+          fi
+          if ! cargo build --release --message-format=short 2>&1 | tee /tmp/cargo-release.log; then
+            grep -E "error(\[E[0-9]+\])?:" /tmp/cargo-release.log | head -30 | while IFS= read -r line; do
+              echo "::error::${line}"
+            done
+            exit 1
+          fi
 
       - name: End-to-end Mock Mode smoke test
         run: |
