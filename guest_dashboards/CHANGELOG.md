@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.2.1
+
+### Fixes
+
+- Fixed the Docker build so the published image contains the real `ha-guest-dashboards` server binary instead of the cached dummy `fn main() {}` binary used to precompile dependencies (which caused the app to exit immediately on start with empty logs).
+- Added clean `SIGTERM`/`SIGINT` shutdown logging and container smoke verification in the Dockerfile and CI workflow.
+
 ## 0.2.0
 
 ### Security
