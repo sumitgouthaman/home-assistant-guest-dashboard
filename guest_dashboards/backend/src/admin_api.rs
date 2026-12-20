@@ -25,6 +25,9 @@ pub struct AppState {
     pub db: Arc<Database>,
     pub ha: Arc<dyn HaBackend>,
     pub pin_limiter: Arc<crate::security::RateLimiter>,
+    /// Counts wrong PINs per dashboard, regardless of client IP (which can be spoofed
+    /// through some reverse proxies). When full, PIN entry is locked for that dashboard.
+    pub pin_failure_limiter: Arc<crate::security::RateLimiter>,
     pub action_limiter: Arc<crate::security::RateLimiter>,
 }
 
@@ -107,6 +110,8 @@ async fn get_status(State(state): State<AppState>) -> Json<AdminStatus> {
         default_guest_scheme: state.config.default_guest_scheme.clone(),
         guest_port: state.config.guest_port,
         version: env!("CARGO_PKG_VERSION").to_string(),
+        auth_mode: state.config.auth_mode.as_str().to_string(),
+        internal_hostname: state.config.internal_hostname.clone(),
     })
 }
 

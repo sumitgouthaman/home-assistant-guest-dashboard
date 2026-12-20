@@ -5,9 +5,9 @@ use axum::{
 };
 use ha_guest_dashboards::{
     admin_api::{build_admin_router, AppState},
-    config::AppConfig,
+    config::{parse_trusted_proxies, AppConfig, AuthMode},
     db::Database,
-    guest_api::build_guest_router,
+    guest_api::{build_guest_router, PIN_LOCKOUT_MAX_FAILURES, PIN_LOCKOUT_WINDOW_SECS},
     ha::{mock::MockHaBackend, HaBackend},
     security::RateLimiter,
 };
@@ -30,17 +30,23 @@ fn test_state(ingress_strict: bool) -> (AppState, tempfile::NamedTempFile) {
         static_dir: PathBuf::from("../frontend/dist"),
         ha_url: "http://localhost:8123".into(),
         ha_token: None,
+        auth_mode: AuthMode::Mock,
         mock_mode: true,
         ingress_strict,
         log_level: "error".into(),
         default_guest_scheme: "https".into(),
-        trust_proxy_headers: true,
+        trusted_proxies: parse_trusted_proxies(["172.30.33.0/24"]),
+        internal_hostname: None,
     });
     let state = AppState {
         config,
         db,
         ha,
         pin_limiter: Arc::new(RateLimiter::new(5, Duration::from_secs(60))),
+        pin_failure_limiter: Arc::new(RateLimiter::new(
+            PIN_LOCKOUT_MAX_FAILURES,
+            Duration::from_secs(PIN_LOCKOUT_WINDOW_SECS),
+        )),
         action_limiter: Arc::new(RateLimiter::new(60, Duration::from_secs(60))),
     };
     (state, tmp)
@@ -177,12 +183,13 @@ async fn test_host_routing_and_isolation_and_tdbu_action() {
     assert_eq!(guest.clone().oneshot(bad_action).await.unwrap().status(), StatusCode::BAD_REQUEST);
 
     // Odd-width TDBU action (top=100, bottom=25 -> width=75) succeeds collision-safe!
-    let tdbu_req = Request::builder()
+    // Sent via a trusted proxy (NPM app range); the client forged the leftmost XFF hop.
+    let mut tdbu_req = Request::builder()
         .method("POST")
         .uri("/api/guest/action")
         .header(header::HOST, "guest.home.sumitgt.com")
         .header(header::CONTENT_TYPE, "application/json")
-        .header("x-forwarded-for", "192.168.1.99")
+        .header("x-forwarded-for", "6.6.6.6, 192.168.1.99")
         .body(Body::from(
             json!({
                 "device_id": blind_id,
@@ -192,6 +199,9 @@ async fn test_host_routing_and_isolation_and_tdbu_action() {
             .to_string(),
         ))
         .unwrap();
+    tdbu_req
+        .extensions_mut()
+        .insert(ConnectInfo("172.30.33.5:40000".parse::<SocketAddr>().unwrap()));
     let tdbu_resp = guest.clone().oneshot(tdbu_req).await.unwrap();
     assert_eq!(tdbu_resp.status(), StatusCode::OK);
     let tdbu_json = json_body(tdbu_resp).await;
@@ -368,4 +378,134 @@ async fn test_admin_ingress_ip_guard() {
         admin.clone().oneshot(req_denied).await.unwrap().status(),
         StatusCode::FORBIDDEN
     );
+}
+
+/// Create a PIN-protected dashboard and return its id.
+async fn create_pin_dashboard(admin: &axum::Router, host: &str, pin: &str) -> String {
+    let create = Request::builder()
+        .method("POST")
+        .uri("/api/admin/dashboards")
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(Body::from(
+            json!({ "name": host, "hostnames": [host], "enabled": true, "pin": pin, "sections": [] })
+                .to_string(),
+        ))
+        .unwrap();
+    let resp = admin.clone().oneshot(create).await.unwrap();
+    assert_eq!(resp.status(), StatusCode::CREATED);
+    json_body(resp).await["id"].as_str().unwrap().to_string()
+}
+
+/// POST a PIN attempt from `peer`, with an optional X-Forwarded-For header.
+async fn pin_attempt(
+    guest: &axum::Router,
+    host: &str,
+    pin: &str,
+    peer: &str,
+    xff: Option<&str>,
+) -> (StatusCode, Value) {
+    let mut builder = Request::builder()
+        .method("POST")
+        .uri("/api/guest/auth/pin")
+        .header(header::HOST, host)
+        .header(header::CONTENT_TYPE, "application/json");
+    if let Some(x) = xff {
+        builder = builder.header("x-forwarded-for", x);
+    }
+    let mut req = builder
+        .body(Body::from(json!({ "pin": pin }).to_string()))
+        .unwrap();
+    req.extensions_mut()
+        .insert(ConnectInfo(peer.parse::<SocketAddr>().unwrap()));
+    let resp = guest.clone().oneshot(req).await.unwrap();
+    let status = resp.status();
+    (status, json_body(resp).await)
+}
+
+#[tokio::test]
+async fn test_spoofed_xff_from_untrusted_peer_does_not_bypass_pin_limit() {
+    let (state, _tmp) = test_state(false);
+    let admin = build_admin_router(state.clone());
+    let guest = build_guest_router(state.clone());
+    let host = "spoof.home.sumitgt.com";
+    create_pin_dashboard(&admin, host, "123456").await;
+
+    // A LAN client connecting directly, forging a new X-Forwarded-For each time.
+    for i in 0..5 {
+        let fake = format!("10.9.8.{i}");
+        let (status, _) = pin_attempt(&guest, host, "000000", "192.168.1.50:5000", Some(&fake)).await;
+        assert_eq!(status, StatusCode::UNAUTHORIZED, "attempt {i}");
+    }
+    let (status, body) =
+        pin_attempt(&guest, host, "000000", "192.168.1.50:5000", Some("10.9.8.200")).await;
+    assert_eq!(status, StatusCode::TOO_MANY_REQUESTS);
+    assert_eq!(body["error"], "rate_limited");
+}
+
+#[tokio::test]
+async fn test_dashboard_pin_lockout_is_independent_of_ip() {
+    let (state, _tmp) = test_state(false);
+    let admin = build_admin_router(state.clone());
+    let guest = build_guest_router(state.clone());
+    let host = "lock.home.sumitgt.com";
+    let other = "other.home.sumitgt.com";
+    let id = create_pin_dashboard(&admin, host, "123456").await;
+    create_pin_dashboard(&admin, other, "654321").await;
+
+    // Through a trusted proxy, each attempt claims a different client IP
+    // (as a LAN client can do via NPM's X-Real-IP handling).
+    for i in 0..PIN_LOCKOUT_MAX_FAILURES {
+        let xff = format!("192.168.2.{i}");
+        let (status, _) = pin_attempt(&guest, host, "000000", "172.30.33.5:5000", Some(&xff)).await;
+        assert_eq!(status, StatusCode::UNAUTHORIZED, "attempt {i}");
+    }
+
+    // Even the correct PIN is refused while locked.
+    let (status, body) =
+        pin_attempt(&guest, host, "123456", "172.30.33.5:5000", Some("192.168.2.250")).await;
+    assert_eq!(status, StatusCode::TOO_MANY_REQUESTS);
+    assert_eq!(body["error"], "pin_locked");
+
+    // Another dashboard is unaffected.
+    let (status, _) = pin_attempt(&guest, other, "654321", "172.30.33.5:5000", Some("192.168.2.1")).await;
+    assert_eq!(status, StatusCode::OK);
+
+    // Changing the PIN (admin action) clears the lockout.
+    let update = Request::builder()
+        .method("PUT")
+        .uri(format!("/api/admin/dashboards/{id}"))
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(Body::from(
+            json!({ "name": host, "hostnames": [host], "enabled": true, "pin": "777777", "sections": [] })
+                .to_string(),
+        ))
+        .unwrap();
+    assert_eq!(admin.clone().oneshot(update).await.unwrap().status(), StatusCode::OK);
+    let (status, _) = pin_attempt(&guest, host, "777777", "172.30.33.5:5000", Some("192.168.2.251")).await;
+    assert_eq!(status, StatusCode::OK);
+}
+
+#[tokio::test]
+async fn test_successful_pins_do_not_count_toward_lockout() {
+    let (state, _tmp) = test_state(false);
+    let admin = build_admin_router(state.clone());
+    let guest = build_guest_router(state.clone());
+    let host = "ok.home.sumitgt.com";
+    create_pin_dashboard(&admin, host, "123456").await;
+
+    for i in 0..(PIN_LOCKOUT_MAX_FAILURES + 5) {
+        let xff = format!("192.168.3.{i}");
+        let (status, _) = pin_attempt(&guest, host, "123456", "172.30.33.5:5000", Some(&xff)).await;
+        assert_eq!(status, StatusCode::OK, "attempt {i}");
+    }
+}
+
+#[tokio::test]
+async fn test_admin_status_reports_auth_mode() {
+    let (state, _tmp) = test_state(false);
+    let admin = build_admin_router(state);
+    let req = Request::builder().uri("/api/admin/status").body(Body::empty()).unwrap();
+    let body = json_body(admin.oneshot(req).await.unwrap()).await;
+    assert_eq!(body["auth_mode"], "mock");
+    assert!(body["internal_hostname"].is_null());
 }

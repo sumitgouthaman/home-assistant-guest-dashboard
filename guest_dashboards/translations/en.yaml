@@ -5,15 +5,28 @@ configuration:
   ha_token:
     name: Home Assistant Token (optional)
     description: >-
-      Optional Long-Lived Access Token for a dedicated non-admin Home Assistant
-      user. Leave empty to use the Supervisor token automatically.
+      Optional Long-Lived Access Token for a dedicated Home Assistant user. When
+      set, the app connects directly to Home Assistant Core as that user instead
+      of using the Supervisor. Leave empty to use the Supervisor token
+      automatically.
+  ha_url:
+    name: Home Assistant URL (optional)
+    description: >-
+      Only used together with a token. Defaults to http://homeassistant:8123.
+      Change it if Home Assistant Core uses TLS or a different port.
   default_guest_scheme:
     name: Default guest URL scheme
     description: URL scheme (https or http) used when generating QR codes and links.
-  trust_proxy_headers:
-    name: Trust proxy headers
+  trusted_proxies:
+    name: Trusted proxies
     description: >-
-      Read X-Forwarded-For from your reverse proxy (e.g. Nginx Proxy Manager) for
-      activity logs and rate limiting.
+      IP addresses or CIDR ranges allowed to report the client's IP through
+      X-Forwarded-For (used for rate limiting and the activity log). The default
+      172.30.33.0/24 covers Home Assistant apps such as Nginx Proxy Manager. If
+      your proxy runs on another machine, add its IP. Remove all entries to
+      never trust forwarding headers.
 network:
-  8124/tcp: Guest dashboards HTTP port (point Nginx Proxy Manager here)
+  8124/tcp: >-
+    Leave empty if Nginx Proxy Manager runs as a Home Assistant app
+    (recommended). Only set a port if your reverse proxy runs on another
+    machine.

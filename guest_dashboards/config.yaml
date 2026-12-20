@@ -1,5 +1,5 @@
 name: "Guest Dashboards"
-version: "0.1.0"
+version: "0.2.0"
 slug: "guest_dashboards"
 description: "Host-routed guest dashboards for lamps, smart plugs, and Motionblinds (including TDBU)"
 url: "https://github.com/sumitgouthaman/home-assistant-guest-dashboard"
@@ -17,17 +17,23 @@ panel_icon: "mdi:tablet-dashboard"
 panel_title: "Guest Dashboards"
 panel_admin: true
 host_network: false
+# Not published on the host by default: Nginx Proxy Manager running as a Home
+# Assistant app reaches this app over the internal network by hostname. Users whose
+# proxy runs on another machine can set a host port in the app's Network settings.
 ports:
-  8124/tcp: 8124
+  8124/tcp: null
 ports_description:
-  8124/tcp: "Guest dashboards HTTP port (point Nginx Proxy Manager here)"
+  8124/tcp: "Leave empty if Nginx Proxy Manager runs as a Home Assistant app (recommended). Set only if your proxy runs on another machine."
 options:
   log_level: "info"
   ha_token: ""
   default_guest_scheme: "https"
-  trust_proxy_headers: true
+  trusted_proxies:
+    - "172.30.33.0/24"
 schema:
   log_level: list(trace|debug|info|warn|error)
   ha_token: password?
+  ha_url: url?
   default_guest_scheme: list(http|https)
-  trust_proxy_headers: bool
+  trusted_proxies:
+    - str

@@ -1,4 +1,5 @@
 use hmac::{Hmac, Mac};
+use ipnet::IpNet;
 use rand::rngs::OsRng;
 use rand::RngCore;
 use sha2::{Digest, Sha256};
@@ -178,6 +179,49 @@ pub fn is_ingress_ip_allowed(ip: IpAddr) -> bool {
     }
 }
 
+/// Normalize IPv4-mapped IPv6 addresses (`::ffff:a.b.c.d`) to plain IPv4.
+pub fn canonical_ip(ip: IpAddr) -> IpAddr {
+    match ip {
+        IpAddr::V6(v6) => v6.to_ipv4_mapped().map(IpAddr::V4).unwrap_or(IpAddr::V6(v6)),
+        v4 => v4,
+    }
+}
+
+fn is_trusted(ip: IpAddr, trusted: &[IpNet]) -> bool {
+    trusted.iter().any(|net| net.contains(&ip))
+}
+
+/// Resolve the real client IP for rate limiting and activity logs.
+///
+/// - If the connecting peer is not a trusted proxy, its address is used and any
+///   forwarding headers are ignored (they are client-controlled).
+/// - If the peer is trusted, `X-Forwarded-For` is walked right-to-left, skipping
+///   trusted hops; the first untrusted, parseable address is the client. The
+///   leftmost entries are never trusted because proxies append to whatever the
+///   client sent.
+/// - If nothing usable is found, the peer address is used.
+pub fn resolve_client_ip(peer: IpAddr, xff: Option<&str>, trusted: &[IpNet]) -> IpAddr {
+    let peer = canonical_ip(peer);
+    if !is_trusted(peer, trusted) {
+        return peer;
+    }
+    let Some(xff) = xff else {
+        return peer;
+    };
+    for hop in xff.rsplit(',') {
+        let hop = hop.trim();
+        let Ok(ip) = hop.parse::<IpAddr>() else {
+            // A malformed hop means the chain can't be trusted beyond this point.
+            return peer;
+        };
+        let ip = canonical_ip(ip);
+        if !is_trusted(ip, trusted) {
+            return ip;
+        }
+    }
+    peer
+}
+
 /// Simple sliding-window in-memory rate limiter keyed by string (e.g. IP or IP+bucket).
 pub struct RateLimiter {
     max_requests: usize,
@@ -194,10 +238,7 @@ impl RateLimiter {
         }
     }
 
-    pub fn allow(&self, key: &str) -> bool {
-        let now = Instant::now();
-        let cutoff = now.checked_sub(self.window).unwrap_or(now);
-        let mut map = self.buckets.lock().unwrap();
+    fn prune(map: &mut HashMap<String, Vec<Instant>>, cutoff: Instant) {
         // Opportunistic cleanup to keep memory bounded.
         if map.len() > 2048 {
             map.retain(|_, v| {
@@ -205,6 +246,18 @@ impl RateLimiter {
                 !v.is_empty()
             });
         }
+    }
+
+    fn cutoff(&self, now: Instant) -> Instant {
+        now.checked_sub(self.window).unwrap_or(now)
+    }
+
+    /// Record a hit and return whether it was within the limit.
+    pub fn allow(&self, key: &str) -> bool {
+        let now = Instant::now();
+        let cutoff = self.cutoff(now);
+        let mut map = self.buckets.lock().unwrap();
+        Self::prune(&mut map, cutoff);
         let entry = map.entry(key.to_string()).or_default();
         entry.retain(|&t| t >= cutoff);
         if entry.len() >= self.max_requests {
@@ -213,6 +266,30 @@ impl RateLimiter {
             entry.push(now);
             true
         }
+    }
+
+    /// Return true if the bucket is full, without recording a hit.
+    pub fn is_limited(&self, key: &str) -> bool {
+        let cutoff = self.cutoff(Instant::now());
+        let mut map = self.buckets.lock().unwrap();
+        match map.get_mut(key) {
+            Some(entry) => {
+                entry.retain(|&t| t >= cutoff);
+                entry.len() >= self.max_requests
+            }
+            None => false,
+        }
+    }
+
+    /// Record a hit unconditionally.
+    pub fn record(&self, key: &str) {
+        let now = Instant::now();
+        let cutoff = self.cutoff(now);
+        let mut map = self.buckets.lock().unwrap();
+        Self::prune(&mut map, cutoff);
+        let entry = map.entry(key.to_string()).or_default();
+        entry.retain(|&t| t >= cutoff);
+        entry.push(now);
     }
 }
 
@@ -273,5 +350,83 @@ mod tests {
         assert!(rl.allow("ip1"));
         assert!(!rl.allow("ip1"));
         assert!(rl.allow("ip2"));
+    }
+
+    #[test]
+    fn test_rate_limiter_check_and_record() {
+        let rl = RateLimiter::new(2, Duration::from_secs(60));
+        assert!(!rl.is_limited("d"));
+        assert!(!rl.is_limited("d")); // checking does not consume
+        rl.record("d");
+        assert!(!rl.is_limited("d"));
+        rl.record("d");
+        assert!(rl.is_limited("d"));
+        assert!(!rl.is_limited("other"));
+    }
+
+    fn nets(list: &[&str]) -> Vec<IpNet> {
+        list.iter().map(|s| s.parse().unwrap()).collect()
+    }
+
+    fn ip(s: &str) -> IpAddr {
+        s.parse().unwrap()
+    }
+
+    #[test]
+    fn test_untrusted_peer_ignores_xff() {
+        let trusted = nets(&["172.30.33.0/24"]);
+        assert_eq!(
+            resolve_client_ip(ip("192.168.1.50"), Some("1.2.3.4"), &trusted),
+            ip("192.168.1.50")
+        );
+    }
+
+    #[test]
+    fn test_trusted_peer_uses_rightmost_untrusted_hop() {
+        let trusted = nets(&["172.30.33.0/24"]);
+        // Client forged "6.6.6.6"; the proxy appended the real address.
+        assert_eq!(
+            resolve_client_ip(ip("172.30.33.5"), Some("6.6.6.6, 192.168.1.77"), &trusted),
+            ip("192.168.1.77")
+        );
+    }
+
+    #[test]
+    fn test_trusted_chain_is_skipped() {
+        let trusted = nets(&["172.30.33.0/24", "10.0.0.0/8"]);
+        assert_eq!(
+            resolve_client_ip(ip("172.30.33.5"), Some("192.168.1.77, 10.1.2.3"), &trusted),
+            ip("192.168.1.77")
+        );
+    }
+
+    #[test]
+    fn test_garbage_or_missing_xff_falls_back_to_peer() {
+        let trusted = nets(&["172.30.33.0/24"]);
+        let peer = ip("172.30.33.5");
+        assert_eq!(resolve_client_ip(peer, None, &trusted), peer);
+        assert_eq!(resolve_client_ip(peer, Some(""), &trusted), peer);
+        assert_eq!(resolve_client_ip(peer, Some("1.2.3.4, not-an-ip"), &trusted), peer);
+    }
+
+    #[test]
+    fn test_empty_trusted_list_never_trusts_headers() {
+        assert_eq!(
+            resolve_client_ip(ip("172.30.33.5"), Some("1.2.3.4"), &[]),
+            ip("172.30.33.5")
+        );
+    }
+
+    #[test]
+    fn test_ipv4_mapped_peer_is_matched() {
+        let trusted = nets(&["172.30.33.0/24"]);
+        assert_eq!(
+            resolve_client_ip(ip("::ffff:172.30.33.5"), Some("192.168.1.9"), &trusted),
+            ip("192.168.1.9")
+        );
+        assert_eq!(
+            resolve_client_ip(ip("::ffff:192.168.1.9"), Some("1.2.3.4"), &trusted),
+            ip("192.168.1.9")
+        );
     }
 }

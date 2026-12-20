@@ -197,6 +197,10 @@ pub struct AdminStatus {
     pub default_guest_scheme: String,
     pub guest_port: u16,
     pub version: String,
+    /// "supervisor" | "token" | "mock" | "none"
+    pub auth_mode: String,
+    /// Internal hostname for reverse proxies running as Home Assistant apps.
+    pub internal_hostname: Option<String>,
 }
 
 /// Sanitized device state exposed to guest browsers (no raw HA attributes or internal metadata).

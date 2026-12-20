@@ -1,6 +1,6 @@
 import { useState, type FormEvent } from 'react';
 import { Lock } from 'lucide-react';
-import { guestApi } from '../shared/api';
+import { ApiError, guestApi } from '../shared/api';
 
 interface PinGateProps {
   dashboardName: string;
@@ -20,8 +20,15 @@ export function PinGate({ dashboardName, onUnlocked }: PinGateProps) {
     try {
       await guestApi.authPin(pin.trim());
       onUnlocked();
-    } catch {
-      setError('Incorrect PIN. Please try again.');
+    } catch (err) {
+      const code = err instanceof ApiError ? err.code : '';
+      if (code === 'pin_locked') {
+        setError('Too many incorrect attempts. PIN entry is paused for a few minutes.');
+      } else if (code === 'rate_limited') {
+        setError('Too many attempts. Please wait a minute and try again.');
+      } else {
+        setError('Incorrect PIN. Please try again.');
+      }
       setPin('');
     } finally {
       setSubmitting(false);

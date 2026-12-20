@@ -231,14 +231,16 @@ export function DashboardEditor({
     }
   };
 
-  const npmSnippet = `proxy_set_header X-Guest-Proxy-Secret "${proxySecret || 'YOUR_SECRET'}";
+  const secretValue = proxySecret || 'YOUR_SECRET';
+  const npmSnippet = `location / {
+    proxy_set_header X-Guest-Proxy-Secret "${secretValue}";
+    include conf.d/include/proxy.conf;
+}
 
 location /api/guest/stream {
-    proxy_pass http://$server:${guestPort};
+    proxy_set_header X-Guest-Proxy-Secret "${secretValue}";
+    include conf.d/include/proxy.conf;
     proxy_http_version 1.1;
-    proxy_set_header Host $host;
-    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
-    proxy_set_header X-Guest-Proxy-Secret "${proxySecret || 'YOUR_SECRET'}";
     proxy_set_header Connection "";
     proxy_buffering off;
     proxy_cache off;
@@ -441,6 +443,10 @@ location /api/guest/stream {
                 <pre className="overflow-x-auto font-mono text-[11px] leading-relaxed text-sky-300">
                   {npmSnippet}
                 </pre>
+                <p className="text-slate-400">
+                  Only needed when port {guestPort} is published in the app's Network settings
+                  (for a proxy on another machine). Paste into the proxy host's Advanced tab.
+                </p>
               </div>
             )}
           </div>
