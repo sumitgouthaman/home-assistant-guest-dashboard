@@ -7,13 +7,25 @@ interface QrCodeModalProps {
   dashboard: DashboardSummary;
   defaultScheme: string;
   guestPort: number;
+  /** Internal hostname of this app on the Supervisor network (null outside HA). */
+  internalHostname: string | null;
   onClose: () => void;
+}
+
+function escapeHtml(s: string): string {
+  return s
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
 }
 
 export function QrCodeModal({
   dashboard,
   defaultScheme,
   guestPort,
+  internalHostname,
   onClose,
 }: QrCodeModalProps) {
   const [selectedHost, setSelectedHost] = useState(dashboard.hostnames[0] ?? 'localhost');
@@ -22,6 +34,7 @@ export function QrCodeModal({
   );
   const [qrDataUrl, setQrDataUrl] = useState('');
   const [copied, setCopied] = useState(false);
+  const [copiedHost, setCopiedHost] = useState(false);
 
   const isLocal = selectedHost === 'localhost' || selectedHost === '127.0.0.1';
   const url = `${scheme}://${selectedHost}${isLocal && scheme === 'http' ? `:${guestPort}` : ''}`;
@@ -58,16 +71,25 @@ export function QrCodeModal({
     a.click();
   };
 
+  const copyHost = async () => {
+    if (!internalHostname) return;
+    await navigator.clipboard.writeText(internalHostname);
+    setCopiedHost(true);
+    setTimeout(() => setCopiedHost(false), 1800);
+  };
+
   const printCard = () => {
     const w = window.open('', '_blank', 'width=480,height=600');
     if (!w) return;
-    w.document.write(`<!doctype html><html><head><title>${dashboard.name} QR</title>
+    const name = escapeHtml(dashboard.name);
+    const safeUrl = escapeHtml(url);
+    w.document.write(`<!doctype html><html><head><title>${name} QR</title>
       <style>body{font-family:system-ui,sans-serif;text-align:center;padding:48px 24px;color:#0f172a}
       h1{font-size:26px;margin-bottom:8px}p{color:#475569;margin:0 0 24px;font-size:14px}
       img{width:260px;height:260px;border:1px solid #e2e8f0;border-radius:16px;padding:12px}
       .url{font-family:monospace;font-size:13px;color:#0f172a;margin-top:20px}</style></head>
-      <body><h1>${dashboard.name}</h1><p>Scan to control lights, plugs, and blinds</p>
-      <img src="${qrDataUrl}" /><div class="url">${url}</div>
+      <body><h1>${name}</h1><p>Scan to control lights, plugs, and blinds</p>
+      <img src="${escapeHtml(qrDataUrl)}" /><div class="url">${safeUrl}</div>
       <script>window.onload=()=>window.print()</script></body></html>`);
     w.document.close();
   };
@@ -172,11 +194,41 @@ export function QrCodeModal({
             <p className="text-slate-500 dark:text-slate-400">
               Domain: <code className="font-mono text-slate-700 dark:text-slate-300">{selectedHost}</code>
             </p>
-            <p className="text-slate-500 dark:text-slate-400">
-              Forward: <code className="font-mono text-slate-700 dark:text-slate-300">http://&lt;HA-IP&gt;:{guestPort}</code>
+            <p className="pt-1 font-medium text-slate-600 dark:text-slate-300">
+              NPM running as a Home Assistant app (recommended)
             </p>
             <p className="text-slate-500 dark:text-slate-400">
-              Enable <strong>SSE</strong> (<code className="font-mono">proxy_buffering off;</code> on <code className="font-mono">/api/guest/stream</code>).
+              Scheme: <code className="font-mono text-slate-700 dark:text-slate-300">http</code>
+              {' · '}Port: <code className="font-mono text-slate-700 dark:text-slate-300">{guestPort}</code>
+            </p>
+            <p className="text-slate-500 dark:text-slate-400 flex items-center gap-1.5 flex-wrap">
+              Forward Hostname:{' '}
+              <code className="font-mono text-slate-700 dark:text-slate-300 break-all">
+                {internalHostname ?? '<app hostname>'}
+              </code>
+              {internalHostname && (
+                <button
+                  type="button"
+                  onClick={copyHost}
+                  className="p-1 rounded hover:bg-slate-200 dark:hover:bg-slate-800"
+                  aria-label="Copy internal hostname"
+                >
+                  {copiedHost ? (
+                    <Check className="w-3 h-3 text-emerald-500" />
+                  ) : (
+                    <Copy className="w-3 h-3" />
+                  )}
+                </button>
+              )}
+            </p>
+            <p className="text-slate-500 dark:text-slate-400">
+              Enable <strong>SSE</strong> (<code className="font-mono">proxy_buffering off;</code> on <code className="font-mono">/api/guest/stream</code>). See the app's Documentation tab for the Advanced snippet.
+            </p>
+            <p className="pt-1 text-slate-500 dark:text-slate-400">
+              <span className="font-medium text-slate-600 dark:text-slate-300">Proxy on another machine?</span>{' '}
+              Set port {guestPort} in this app's Network settings, forward to{' '}
+              <code className="font-mono text-slate-700 dark:text-slate-300">http://&lt;HA-IP&gt;:{guestPort}</code>,
+              add the proxy's IP to <code className="font-mono">trusted_proxies</code>, and set a Proxy Secret on each dashboard.
             </p>
           </div>
         </div>

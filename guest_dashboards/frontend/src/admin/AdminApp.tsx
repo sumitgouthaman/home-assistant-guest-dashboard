@@ -135,6 +135,13 @@ export function AdminApp() {
           <div className="flex items-center gap-2">
             {status && (
               <span
+                title={
+                  status.auth_mode === 'supervisor'
+                    ? 'HA access: Supervisor token (admin-level)'
+                    : status.auth_mode === 'token'
+                      ? 'HA access: dedicated user token'
+                      : undefined
+                }
                 className={`hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium border ${
                   status.ha_connected
                     ? status.mode === 'mock'
@@ -153,6 +160,12 @@ export function AdminApp() {
                   : status.ha_connected
                     ? 'Connected to HA'
                     : 'Disconnected'}
+                {status.auth_mode === 'token' && (
+                  <span className="opacity-75">· user token</span>
+                )}
+                {status.auth_mode === 'supervisor' && (
+                  <span className="opacity-75">· Supervisor</span>
+                )}
               </span>
             )}
 
@@ -252,6 +265,7 @@ export function AdminApp() {
           dashboard={qrDashboard}
           defaultScheme={status?.default_guest_scheme ?? 'https'}
           guestPort={status?.guest_port ?? 8124}
+          internalHostname={status?.internal_hostname ?? null}
           onClose={() => setQrDashboard(null)}
         />
       )}

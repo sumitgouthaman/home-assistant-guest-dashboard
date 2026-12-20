@@ -1,8 +1,8 @@
 use ha_guest_dashboards::{
     admin_api::{build_admin_router, AppState},
-    config::AppConfig,
+    config::{AppConfig, AuthMode},
     db::Database,
-    guest_api::build_guest_router,
+    guest_api::{build_guest_router, PIN_LOCKOUT_MAX_FAILURES, PIN_LOCKOUT_WINDOW_SECS},
     ha::{live::LiveHaBackend, mock::MockHaBackend, HaBackend},
     security::RateLimiter,
 };
@@ -28,20 +28,39 @@ async fn main() {
             .expect("failed to seed mock dashboard");
         Arc::new(MockHaBackend::new())
     } else {
-        let token = config.ha_token.clone().unwrap_or_default();
-        if token.is_empty() {
-            tracing::warn!(
-                "No HA_TOKEN or SUPERVISOR_TOKEN configured; live HA connection will fail until provided"
-            );
+        match config.auth_mode {
+            AuthMode::Supervisor => tracing::info!(
+                url = %config.ha_url,
+                "Connecting to Home Assistant through the Supervisor (app token, admin-equivalent access)"
+            ),
+            AuthMode::Token => tracing::info!(
+                url = %config.ha_url,
+                "Connecting to Home Assistant directly with the configured user token (ha_token)"
+            ),
+            _ => tracing::warn!(
+                "No ha_token or SUPERVISOR_TOKEN configured; live HA connection will fail until provided"
+            ),
         }
+        let token = config.ha_token.clone().unwrap_or_default();
         LiveHaBackend::new(config.ha_url.clone(), token)
     };
+
+    let trusted: Vec<String> = config.trusted_proxies.iter().map(|n| n.to_string()).collect();
+    if trusted.is_empty() {
+        tracing::info!("trusted_proxies is empty; X-Forwarded-For headers are ignored");
+    } else {
+        tracing::info!(trusted_proxies = ?trusted, "Trusting X-Forwarded-For only from these peers");
+    }
 
     let state = AppState {
         config: Arc::clone(&config),
         db,
         ha,
         pin_limiter: Arc::new(RateLimiter::new(5, Duration::from_secs(60))),
+        pin_failure_limiter: Arc::new(RateLimiter::new(
+            PIN_LOCKOUT_MAX_FAILURES,
+            Duration::from_secs(PIN_LOCKOUT_WINDOW_SECS),
+        )),
         action_limiter: Arc::new(RateLimiter::new(60, Duration::from_secs(60))),
     };
 

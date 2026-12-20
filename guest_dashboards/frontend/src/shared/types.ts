@@ -6,6 +6,8 @@ export interface AdminStatus {
   default_guest_scheme: 'http' | 'https' | string;
   guest_port: number;
   version: string;
+  auth_mode: 'supervisor' | 'token' | 'mock' | 'none' | string;
+  internal_hostname: string | null;
 }
 
 export interface DashboardSummary {

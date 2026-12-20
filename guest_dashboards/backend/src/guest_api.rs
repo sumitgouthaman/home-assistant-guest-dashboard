@@ -5,8 +5,8 @@ use crate::models::{
     GuestSseEvent, PinAuthRequest,
 };
 use crate::security::{
-    constant_time_eq, extract_cookie, sign_session_token, verify_pin, verify_session_token,
-    SESSION_COOKIE_NAME,
+    constant_time_eq, extract_cookie, resolve_client_ip, sign_session_token, verify_pin,
+    verify_session_token, SESSION_COOKIE_NAME,
 };
 use crate::tdbu;
 use axum::{
@@ -29,6 +29,11 @@ use tokio_stream::wrappers::ReceiverStream;
 use tower_http::services::ServeDir;
 
 const SESSION_TTL_SECS: i64 = 7 * 24 * 3600; // 7 days
+
+/// Wrong PINs allowed per dashboard (from any client) within the lockout window.
+pub const PIN_LOCKOUT_MAX_FAILURES: usize = 20;
+/// Lockout window: once the limit is hit, PIN entry stays locked until old failures age out.
+pub const PIN_LOCKOUT_WINDOW_SECS: u64 = 15 * 60;
 
 pub fn build_guest_router(state: AppState) -> Router {
     let assets_dir = state.config.static_dir.join("assets");
@@ -154,28 +159,11 @@ fn client_ip_from_request(
     headers: &HeaderMap,
     connect_info: Option<&ConnectInfo<SocketAddr>>,
 ) -> String {
-    if state.config.trust_proxy_headers {
-        if let Some(xff) = headers
-            .get("x-forwarded-for")
-            .and_then(|v| v.to_str().ok())
-            .and_then(|s| s.split(',').next())
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-        {
-            return xff.to_string();
-        }
-        if let Some(xri) = headers
-            .get("x-real-ip")
-            .and_then(|v| v.to_str().ok())
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-        {
-            return xri.to_string();
-        }
-    }
-    connect_info
-        .map(|ci| ci.0.ip().to_string())
-        .unwrap_or_else(|| "unknown".into())
+    let Some(peer) = connect_info.map(|ci| ci.0.ip()) else {
+        return "unknown".into();
+    };
+    let xff = headers.get("x-forwarded-for").and_then(|v| v.to_str().ok());
+    resolve_client_ip(peer, xff, &state.config.trusted_proxies).to_string()
 }
 
 async fn serve_guest_html(State(state): State<AppState>, headers: HeaderMap) -> Response {
@@ -235,20 +223,41 @@ async fn auth_pin(
         ResolvedDashboard::Err(resp) => return resp,
     };
 
-    let ip = client_ip_from_request(&state, &headers, extensions.get::<ConnectInfo<SocketAddr>>());
-    if !state.pin_limiter.allow(&format!("{}:{}", dash.id, ip)) {
-        return (
-            StatusCode::TOO_MANY_REQUESTS,
-            Json(json!({ "error": "Too many attempts. Please wait a minute." })),
-        )
-            .into_response();
-    }
-
     let Some(pin_hash) = dash.pin_hash.as_deref() else {
         return Json(json!({ "ok": true })).into_response();
     };
 
+    // Per-dashboard lockout, independent of client IP. Keyed by pin_version so that
+    // changing the PIN in the admin UI clears an active lockout.
+    let lockout_key = format!("{}:{}", dash.id, dash.pin_version);
+    if state.pin_failure_limiter.is_limited(&lockout_key) {
+        return (
+            StatusCode::TOO_MANY_REQUESTS,
+            Json(json!({ "error": "pin_locked" })),
+        )
+            .into_response();
+    }
+
+    let ip = client_ip_from_request(&state, &headers, extensions.get::<ConnectInfo<SocketAddr>>());
+    if !state.pin_limiter.allow(&format!("{}:{}", dash.id, ip)) {
+        return (
+            StatusCode::TOO_MANY_REQUESTS,
+            Json(json!({ "error": "rate_limited" })),
+        )
+            .into_response();
+    }
+
     if !verify_pin(req.pin.trim(), pin_hash) {
+        state.pin_failure_limiter.record(&lockout_key);
+        tracing::warn!(dashboard = %dash.name, client_ip = %ip, "Incorrect guest PIN attempt");
+        if state.pin_failure_limiter.is_limited(&lockout_key) {
+            tracing::warn!(
+                dashboard = %dash.name,
+                max_failures = PIN_LOCKOUT_MAX_FAILURES,
+                window_secs = PIN_LOCKOUT_WINDOW_SECS,
+                "PIN entry locked for this dashboard after too many incorrect attempts"
+            );
+        }
         return (
             StatusCode::UNAUTHORIZED,
             Json(json!({ "error": "invalid_pin" })),

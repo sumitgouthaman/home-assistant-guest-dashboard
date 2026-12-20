@@ -1,5 +1,30 @@
 # Changelog
 
+## 0.2.0
+
+### Security
+
+- Spoofed `X-Forwarded-For` headers can no longer bypass the PIN rate limit. The client IP is only taken from forwarding headers when the connection comes from a trusted proxy (new `trusted_proxies` option).
+- New per-dashboard PIN lockout: after 20 wrong PINs in 15 minutes, PIN entry is paused regardless of client IP. Changing the PIN clears it.
+- Port `8124` is no longer published on the host by default. The Nginx Proxy Manager app forwards to the app's internal hostname, so LAN clients can't bypass the proxy.
+- The QR print card now escapes the dashboard name and URL.
+
+### Fixes
+
+- `ha_token` now works. The app connects directly to Home Assistant Core (`http://homeassistant:8123`, configurable with the new `ha_url` option) instead of sending a user token through the Supervisor proxy, which rejected it.
+- The Nginx Proxy Manager proxy-secret snippet now sets the header inside each `location` block, so it actually reaches the app.
+
+### Changes
+
+- `trust_proxy_headers` was replaced by `trusted_proxies` (default `172.30.33.0/24`).
+- The Admin UI shows the internal hostname for NPM and which Home Assistant credential is in use.
+- Rewritten installation docs.
+
+### Upgrade notes
+
+- If your proxy forwarded to `<HA-IP>:8124`, switch its Forward Hostname to the internal hostname shown in the QR panel, or set port `8124` again in the app's Network settings (see DOCS, Setup B).
+- If you used a Proxy Secret, replace the old Advanced snippet with the one shown in the dashboard editor.
+
 ## 0.1.0
 
 - Initial release.

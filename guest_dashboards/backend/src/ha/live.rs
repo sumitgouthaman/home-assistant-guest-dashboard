@@ -59,11 +59,8 @@ impl LiveHaBackend {
     }
 
     fn rest_service_url(&self, domain: &str, service: &str) -> String {
-        if self.ha_url.contains("supervisor/core") {
-            format!("{}/api/services/{domain}/{service}", self.ha_url)
-        } else {
-            format!("{}/api/services/{domain}/{service}", self.ha_url)
-        }
+        // Same path for the Supervisor proxy (`http://supervisor/core`) and direct Core.
+        format!("{}/api/services/{domain}/{service}", self.ha_url)
     }
 
     async fn run_ws_loop(self: Arc<Self>) {
@@ -117,7 +114,12 @@ impl LiveHaBackend {
                 .map_err(|e| format!("parse auth resp: {e}"))?;
 
         if auth_json.get("type").and_then(|v| v.as_str()) != Some("auth_ok") {
-            return Err(format!("authentication failed: {auth_json}"));
+            let hint = if self.ha_url.contains("supervisor/core") {
+                "the Supervisor proxy only accepts the app's own Supervisor token"
+            } else {
+                "check that ha_token is a valid Long-Lived Access Token and ha_url points at Home Assistant Core"
+            };
+            return Err(format!("authentication failed ({hint}): {auth_json}"));
         }
 
         tracing::info!("Authenticated with Home Assistant WebSocket");
