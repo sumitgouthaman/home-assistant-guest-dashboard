@@ -132,11 +132,14 @@ jobs:
           load: true
           tags: ha-guest-dashboards:smoke
           cache-from: type=gha
+          cache-to: ${{ github.event_name != 'push' && 'type=gha,mode=max' || '' }}
 
       - name: Smoke test built container image
         run: |
           set -euo pipefail
-          docker run --rm ha-guest-dashboards:smoke --version | grep -q "^ha-guest-dashboards ${{ steps.app.outputs.version }}$"
+          VER_OUT=$(docker run --rm ha-guest-dashboards:smoke /usr/local/bin/ha-guest-dashboards --version)
+          echo "Container binary version: ${VER_OUT}"
+          test "$VER_OUT" = "ha-guest-dashboards ${{ steps.app.outputs.version }}"
 
           CID=$(docker run -d \
             -e MOCK_MODE=true \
@@ -157,9 +160,9 @@ jobs:
           done
 
           curl -fsS http://127.0.0.1:18099/api/admin/status | jq -e --arg v "${{ steps.app.outputs.version }}" '.mode == "mock" and .ha_connected == true and .version == $v'
-          curl -fsS http://127.0.0.1:18099/ | grep -q 'admin'
+          curl -fsS http://127.0.0.1:18099/ | grep 'admin' >/dev/null
           curl -fsS -H "Host: guest.home.sumitgt.com" http://127.0.0.1:18124/api/guest/dashboard | jq -e '.sections | length > 0'
-          docker logs "$CID" | grep -q "HA Guest Dashboards server started"
+          docker logs "$CID" 2>&1 | grep "HA Guest Dashboards server started" >/dev/null
           echo "Container smoke test passed!"
 
       - name: Log in to GitHub Container Registry
