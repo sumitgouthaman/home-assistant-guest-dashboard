@@ -4,10 +4,19 @@ on:
   push:
     branches: ["main"]
   pull_request:
+  workflow_dispatch:
+    inputs:
+      force:
+        description: "Rebuild and republish the image even if this version already exists on GHCR"
+        type: boolean
+        default: false
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
 
 env:
   REGISTRY: ghcr.io
@@ -99,12 +108,20 @@ jobs:
           curl -fsS http://127.0.0.1:18099/api/admin/activity | jq -e '[.entries[].action] | index("set_tdbu") != null'
           echo "All smoke test assertions passed!"
 
-  docker:
-    needs: test
+  # Reads the app version and decides whether this run should publish an image.
+  # Home Assistant only pulls a new image when config.yaml's version changes, so
+  # we only build/publish when that version isn't on GHCR yet (or when forced
+  # via a manual run). This also avoids overwriting already-published tags.
+  version:
+    name: Resolve version
     runs-on: ubuntu-latest
     permissions:
       contents: read
-      packages: write
+      packages: read
+    outputs:
+      version: ${{ steps.app.outputs.version }}
+      image: ${{ steps.app.outputs.image }}
+      publish: ${{ steps.check.outputs.publish }}
     steps:
       - name: Checkout
         uses: actions/checkout@v7
@@ -117,8 +134,51 @@ jobs:
           IMAGE_LOWER=$(echo "${IMAGE_NAME}" | tr '[:upper:]' '[:lower:]')
           echo "image=${IMAGE_LOWER}" >> "$GITHUB_OUTPUT"
 
-      - name: Set up QEMU
-        uses: docker/setup-qemu-action@v4
+      - name: Log in to GitHub Container Registry
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+        uses: docker/login-action@v4
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Decide whether to publish
+        id: check
+        env:
+          EVENT: ${{ github.event_name }}
+          REF: ${{ github.ref }}
+          FORCE: ${{ inputs.force }}
+          IMAGE: ${{ steps.app.outputs.image }}
+          VERSION: ${{ steps.app.outputs.version }}
+        run: |
+          set -euo pipefail
+          publish=false
+          if [ "$REF" = "refs/heads/main" ] && { [ "$EVENT" = "push" ] || [ "$EVENT" = "workflow_dispatch" ]; }; then
+            if [ "$EVENT" = "workflow_dispatch" ] && [ "$FORCE" = "true" ]; then
+              echo "Forced rebuild requested; will build and publish ${IMAGE}:${VERSION}"
+              publish=true
+            elif out=$(docker buildx imagetools inspect "${IMAGE}:${VERSION}" 2>&1); then
+              echo "::notice title=Image build skipped::${IMAGE}:${VERSION} is already published. Bump version in guest_dashboards/config.yaml (or run this workflow manually with 'force') to publish a new image."
+            elif echo "$out" | grep -qi 'not found'; then
+              echo "${IMAGE}:${VERSION} is not on GHCR yet; will build and publish"
+              publish=true
+            else
+              echo "$out"
+              echo "::error::Could not check GHCR for ${IMAGE}:${VERSION}"
+              exit 1
+            fi
+          fi
+          echo "publish=${publish}" >> "$GITHUB_OUTPUT"
+
+  # PRs: build the amd64 image locally and smoke-test it, without pushing.
+  docker-smoke:
+    name: Container smoke test (PR)
+    needs: version
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v4
@@ -131,58 +191,97 @@ jobs:
           platforms: linux/amd64
           load: true
           tags: ha-guest-dashboards:smoke
-          cache-from: type=gha
-          cache-to: ${{ github.event_name != 'push' && 'type=gha,mode=max' || '' }}
+          cache-from: type=gha,scope=pr-smoke-amd64
+          cache-to: type=gha,scope=pr-smoke-amd64,mode=max
 
       - name: Smoke test built container image
-        run: |
-          set -euo pipefail
-          VER_OUT=$(docker run --rm ha-guest-dashboards:smoke /usr/local/bin/ha-guest-dashboards --version)
-          echo "Container binary version: ${VER_OUT}"
-          test "$VER_OUT" = "ha-guest-dashboards ${{ steps.app.outputs.version }}"
+        run: ./.github/scripts/container-smoke-test.sh ha-guest-dashboards:smoke "${{ needs.version.outputs.version }}"
 
-          CID=$(docker run -d \
-            -e MOCK_MODE=true \
-            -p 18099:8099 \
-            -p 18124:8124 \
-            ha-guest-dashboards:smoke)
-          trap 'docker logs "$CID" || true; docker rm -f "$CID" >/dev/null 2>&1 || true' EXIT
+  # Release: build amd64 and arm64 natively in parallel (no QEMU) with Docker's
+  # reusable workflow, and push the multi-arch image under a commit-specific
+  # staging tag. The version/latest tags are only applied after verification.
+  build:
+    name: Build multi-arch image
+    needs: [test, version]
+    if: needs.version.outputs.publish == 'true'
+    uses: docker/github-builder/.github/workflows/build.yml@d05aa2abdc70e01efba93e917b2f135d31e5151e # v1.22.0
+    permissions:
+      contents: read
+      id-token: write # sign provenance attestations and cache entries via GitHub OIDC
+      packages: write
+    with:
+      output: image
+      push: true
+      context: guest_dashboards
+      platforms: linux/amd64,linux/arm64
+      cache: true
+      cache-mode: max
+      cache-scope: release
+      meta-images: ${{ needs.version.outputs.image }}
+      meta-tags: |
+        type=raw,value=sha-${{ github.sha }}
+    secrets:
+      registry-auths: |
+        - registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
 
-          for i in $(seq 1 30); do
-            if curl -fsS http://127.0.0.1:18099/api/admin/status >/dev/null 2>&1; then
-              break
-            fi
-            if [ "$(docker inspect -f '{{.State.Running}}' "$CID")" != "true" ]; then
-              echo "Container exited unexpectedly!"
-              exit 1
-            fi
-            sleep 0.5
-          done
-
-          curl -fsS http://127.0.0.1:18099/api/admin/status | jq -e --arg v "${{ steps.app.outputs.version }}" '.mode == "mock" and .ha_connected == true and .version == $v'
-          curl -fsS http://127.0.0.1:18099/ | grep 'admin' >/dev/null
-          curl -fsS -H "Host: guest.home.sumitgt.com" http://127.0.0.1:18124/api/guest/dashboard | jq -e '.sections | length > 0'
-          docker logs "$CID" 2>&1 | grep "HA Guest Dashboards server started" >/dev/null
-          echo "Container smoke test passed!"
+  # Pull the exact pushed digest and smoke-test it natively on both architectures.
+  verify-image:
+    name: Verify image (${{ matrix.arch }})
+    needs: [version, build]
+    runs-on: ${{ matrix.runner }}
+    permissions:
+      contents: read
+      packages: read
+    strategy:
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-latest
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
 
       - name: Log in to GitHub Container Registry
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         uses: docker/login-action@v4
         with:
           registry: ${{ env.REGISTRY }}
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Build and push multi-arch image
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-        uses: docker/build-push-action@v7
+      - name: Pull pushed image
+        run: docker pull "${{ needs.version.outputs.image }}@${{ needs.build.outputs.digest }}"
+
+      - name: Smoke test pushed image
+        run: ./.github/scripts/container-smoke-test.sh "${{ needs.version.outputs.image }}@${{ needs.build.outputs.digest }}" "${{ needs.version.outputs.version }}"
+
+  # Point the version and latest tags at the verified digest (no rebuild).
+  promote:
+    name: Tag ${{ needs.version.outputs.version }} and latest
+    needs: [version, build, verify-image]
+    runs-on: ubuntu-latest
+    permissions:
+      packages: write
+    steps:
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@v4
         with:
-          context: ./guest_dashboards
-          file: ./guest_dashboards/Dockerfile
-          platforms: linux/amd64,linux/arm64
-          push: true
-          tags: |
-            ${{ steps.app.outputs.image }}:${{ steps.app.outputs.version }}
-            ${{ steps.app.outputs.image }}:latest
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Tag verified image
+        env:
+          IMAGE: ${{ needs.version.outputs.image }}
+          VERSION: ${{ needs.version.outputs.version }}
+          DIGEST: ${{ needs.build.outputs.digest }}
+        run: |
+          set -euo pipefail
+          docker buildx imagetools create \
+            --tag "${IMAGE}:${VERSION}" \
+            --tag "${IMAGE}:latest" \
+            "${IMAGE}@${DIGEST}"
+          docker buildx imagetools inspect "${IMAGE}:${VERSION}"

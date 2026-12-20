@@ -9,22 +9,28 @@ COPY frontend/ ./
 RUN npm run build
 
 # Stage 2: Build Rust Axum backend (bundled SQLite)
-FROM rust:1-bookworm AS backend-builder
+# cargo-chef caches compiled dependencies in a layer keyed on a "recipe" that
+# ignores this crate's own version and source code, so version bumps and code
+# changes only recompile the app itself, not every dependency.
+FROM rust:1-bookworm AS chef
 WORKDIR /build/backend
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
     cmake \
   && rm -rf /var/lib/apt/lists/*
 
-COPY backend/Cargo.toml backend/Cargo.lock* ./
-RUN mkdir -p src \
-  && echo "" > src/lib.rs \
-  && echo "fn main() {}" > src/main.rs \
-  && cargo build --release \
-  && cargo clean --release -p ha-guest-dashboards \
-  && rm -rf src
-COPY backend/src ./src
-RUN find src -type f -exec touch {} + && cargo build --release
+RUN cargo install cargo-chef --locked --version 0.1.78
+
+FROM chef AS planner
+COPY backend/ ./
+RUN cargo chef prepare --recipe-path recipe.json
+
+FROM chef AS backend-builder
+COPY --from=planner /build/backend/recipe.json recipe.json
+# TODO: add --locked to both commands once backend/Cargo.lock is committed.
+RUN cargo chef cook --release --recipe-path recipe.json
+COPY backend/ ./
+RUN cargo build --release --bin ha-guest-dashboards
 
 # Stage 3: Minimal runtime image
 FROM debian:bookworm-slim
