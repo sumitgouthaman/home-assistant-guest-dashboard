@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.3.0
+
+### Features
+
+- Allowlisted **Automations (`automation.*`)**: administrators can now assign specific Home Assistant automations to guest dashboard sections from a new **Automations** tab in the entity picker.
+- Per-automation **Skip conditions** toggle in the dashboard editor (`skip_condition`, enabled by default to match Home Assistant's `automation.trigger` behavior). Enforced server-side so guests cannot override it or enable/disable automations.
+- New momentary guest **Automation** card with tap-to-run feedback, live running state, custom icons, activity log tracking, and automatic SQLite schema migration for existing installations.
+
 ## 0.2.2
 
 ### Fixes
