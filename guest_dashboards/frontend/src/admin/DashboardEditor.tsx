@@ -106,7 +106,9 @@ export function DashboardEditor({
           ? 'plug'
           : kind === 'tdbu_blind'
             ? 'tdbu'
-            : 'blinds';
+            : kind === 'automation'
+              ? 'play'
+              : 'blinds';
 
     const cleanName = entity.friendly_name
       .replace(/\s+Combined$/i, '')
@@ -117,6 +119,7 @@ export function DashboardEditor({
       kind,
       display_name: cleanName || entity.entity_id,
       icon: defaultIcon,
+      skip_condition: true,
     };
 
     setSections((prev) =>
@@ -205,6 +208,7 @@ export function DashboardEditor({
           kind: d.kind,
           display_name: d.display_name.trim() || d.entity_id,
           icon: d.icon || null,
+          skip_condition: d.skip_condition ?? true,
         })),
       })),
     };
@@ -558,11 +562,36 @@ location /api/guest/stream {
                       }
                       className="px-2 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs"
                     >
-                      <option value="lamp">Lamp</option>
-                      <option value="smart_plug">Smart Plug</option>
-                      <option value="blind">Standard Blind</option>
-                      <option value="tdbu_blind">TDBU Blind</option>
+                      {dev.entity_id.startsWith('automation.') || dev.kind === 'automation' ? (
+                        <option value="automation">Automation</option>
+                      ) : (
+                        <>
+                          <option value="lamp">Lamp</option>
+                          <option value="smart_plug">Smart Plug</option>
+                          <option value="blind">Standard Blind</option>
+                          <option value="tdbu_blind">TDBU Blind</option>
+                        </>
+                      )}
                     </select>
+
+                    {dev.kind === 'automation' && (
+                      <label
+                        title="When checked, triggering bypasses the automation's conditions (skip_condition: true). Uncheck to require conditions to pass (skip_condition: false)."
+                        className="inline-flex items-center gap-1.5 px-2 py-1 rounded-lg border border-violet-200 dark:border-violet-500/30 bg-violet-50/70 dark:bg-violet-500/10 text-xs text-violet-700 dark:text-violet-300 cursor-pointer"
+                      >
+                        <input
+                          type="checkbox"
+                          checked={dev.skip_condition ?? true}
+                          onChange={(e) =>
+                            updateDevice(secIdx, devIdx, {
+                              skip_condition: e.target.checked,
+                            })
+                          }
+                          className="rounded accent-violet-600"
+                        />
+                        <span>Skip conditions</span>
+                      </label>
+                    )}
 
                     <select
                       value={dev.icon ?? ''}

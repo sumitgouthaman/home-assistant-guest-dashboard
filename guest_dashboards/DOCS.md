@@ -7,6 +7,7 @@ Guest Dashboards exposes clean, isolated, mobile-friendly control pages for spec
 - **Lamps (`light.*`)** — power toggle, brightness slider, color temperature (warm → cool), and RGB color swatches when supported.
 - **Smart Plugs (`switch.*`, `input_boolean.*`)** — tactile toggle with custom icon options (plug, fan, coffee, lamp, TV, power).
 - **Motionblinds (`cover.*`)** — standard single-rail blinds (vertical drag + Open/Stop/Close + tilt when supported) and **Top-Down / Bottom-Up (TDBU)** dual-rail blinds using the `Combined` entity and `motion_blinds.set_absolute_position`.
+- **Automations (`automation.*`)** — one-tap `automation.trigger` button with an admin-only **Skip conditions** setting (enabled by default to match Home Assistant). Guests cannot enable/disable automations or override `skip_condition`.
 
 The app runs two servers:
 

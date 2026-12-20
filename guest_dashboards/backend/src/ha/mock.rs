@@ -149,6 +149,27 @@ impl MockHaBackend {
                 last_changed: None,
                 last_updated: None,
             },
+            // Automations
+            EntityState {
+                entity_id: "automation.guest_goodnight".into(),
+                state: "on".into(),
+                attributes: json!({
+                    "friendly_name": "Goodnight Routine",
+                    "current": 0
+                }),
+                last_changed: None,
+                last_updated: None,
+            },
+            EntityState {
+                entity_id: "automation.guest_movie_mode".into(),
+                state: "on".into(),
+                attributes: json!({
+                    "friendly_name": "Movie Mode",
+                    "current": 0
+                }),
+                last_changed: None,
+                last_updated: None,
+            },
         ];
 
         for s in seeded {
@@ -333,6 +354,29 @@ impl HaBackend for MockHaBackend {
                     obj.insert("current_position".into(), json!(abs_pos.round() as u8));
                 }
                 tracing::debug!(entity_id = %entity_id, top, bottom, abs_pos, width, "Mock TDBU updated");
+            }
+            ("automation", "trigger") => {
+                if !entity_id.starts_with("automation.") {
+                    return Err(HaError::ServiceRejected(format!(
+                        "expected automation.* entity_id, got {entity_id}"
+                    )));
+                }
+                let skip_condition = match data.get("skip_condition") {
+                    Some(v) => v.as_bool().ok_or_else(|| {
+                        HaError::ServiceRejected("skip_condition must be a boolean".into())
+                    })?,
+                    None => true,
+                };
+                if let Some(obj) = entity.attributes.as_object_mut() {
+                    obj.insert("last_skip_condition".into(), json!(skip_condition));
+                    let count = obj
+                        .get("triggered_count")
+                        .and_then(|v| v.as_u64())
+                        .unwrap_or(0)
+                        + 1;
+                    obj.insert("triggered_count".into(), json!(count));
+                }
+                tracing::debug!(entity_id = %entity_id, skip_condition, "Mock automation triggered");
             }
             _ => {
                 return Err(HaError::ServiceRejected(format!(

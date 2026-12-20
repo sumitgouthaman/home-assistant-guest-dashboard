@@ -82,7 +82,7 @@ export function GuestApp() {
     deviceId: string,
     action: string,
     params: Record<string, unknown> = {}
-  ) => {
+  ): Promise<boolean> => {
     try {
       const res = await guestApi.sendAction(deviceId, action, params);
       setDashboard((prev) => {
@@ -97,10 +97,12 @@ export function GuestApp() {
           })),
         };
       });
+      return true;
     } catch (err) {
       if (err instanceof ApiError && err.status === 401) {
         loadDashboard();
       }
+      return false;
     }
   };
 
