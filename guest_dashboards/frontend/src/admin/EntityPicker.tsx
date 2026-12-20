@@ -101,7 +101,7 @@ export function EntityPicker({
         </div>
         <div className="min-w-0 flex-1">
           <div className="flex items-center gap-2 flex-wrap">
-            <span className="font-medium text-sm text-slate-900 dark:text-slate-100 truncate">
+            <span className="font-medium text-sm leading-snug text-slate-900 dark:text-slate-100 break-words">
               {entity.friendly_name}
             </span>
             {isTdbu && (
