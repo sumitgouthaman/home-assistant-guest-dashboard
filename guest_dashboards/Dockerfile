@@ -17,9 +17,14 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
   && rm -rf /var/lib/apt/lists/*
 
 COPY backend/Cargo.toml backend/Cargo.lock* ./
-RUN mkdir -p src && echo "" > src/lib.rs && echo "fn main() {}" > src/main.rs && cargo build --release || true
+RUN mkdir -p src \
+  && echo "" > src/lib.rs \
+  && echo "fn main() {}" > src/main.rs \
+  && cargo build --release \
+  && cargo clean --release -p ha-guest-dashboards \
+  && rm -rf src
 COPY backend/src ./src
-RUN rm -rf target/release/deps/ha_guest_dashboards* target/release/ha-guest-dashboards && cargo build --release
+RUN find src -type f -exec touch {} + && cargo build --release
 
 # Stage 3: Minimal runtime image
 FROM debian:bookworm-slim
@@ -30,6 +35,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
   && rm -rf /var/lib/apt/lists/*
 
 COPY --from=backend-builder /build/backend/target/release/ha-guest-dashboards /usr/local/bin/ha-guest-dashboards
+RUN /usr/local/bin/ha-guest-dashboards --version | grep -q "^ha-guest-dashboards "
 COPY --from=frontend-builder /build/frontend/dist /app/static
 
 RUN mkdir -p /data
