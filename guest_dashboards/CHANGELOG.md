@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.2.2
+
+### Fixes
+
+- Fixed Top-Down / Bottom-Up (TDBU) blind rail positioning so both rails remain visible and draggable inside the window frame at `0%` and `100%` (preventing the top rail from clipping off the top edge when closed or open) and sit flush against the pleated shade fabric.
+- Prevented accidental `set_tdbu` commands on zero-movement taps or cancelled touch gestures.
+
+### Changes
+
+- On phones (`< 640px`) and touch screens, TDBU and standard roller blinds now display as compact, scroll-safe tiles with a live mini window preview and open a dedicated manipulation modal when tapped, avoiding vertical scroll-vs-drag conflicts.
+
 ## 0.2.1
 
 ### Fixes
