@@ -642,6 +642,14 @@ async fn dispatch_device_action(
                 }),
             )
         }
+        (DeviceKind::Automation, "trigger") if domain == "automation" => (
+            "automation",
+            "trigger",
+            json!({
+                "entity_id": entity_id,
+                "skip_condition": device.skip_condition,
+            }),
+        ),
         _ => {
             return Err((
                 StatusCode::BAD_REQUEST,
@@ -664,6 +672,12 @@ async fn dispatch_device_action(
                 .into_response()
         })?;
 
+    let log_details = if device.kind == DeviceKind::Automation && action == "trigger" {
+        json!({ "skip_condition": device.skip_condition })
+    } else {
+        params.clone()
+    };
+
     let _ = state.db.log_activity(
         &dash.id,
         &dash.name,
@@ -671,7 +685,7 @@ async fn dispatch_device_action(
         &device.display_name,
         entity_id,
         action,
-        params,
+        &log_details,
         Some(client_ip),
     );
 

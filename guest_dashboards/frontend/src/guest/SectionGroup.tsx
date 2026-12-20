@@ -1,4 +1,5 @@
 import type { GuestSectionView } from '../shared/types';
+import { AutomationCard } from './cards/AutomationCard';
 import { LampCard } from './cards/LampCard';
 import { SmartPlugCard } from './cards/SmartPlugCard';
 import { StandardBlindCard } from './cards/StandardBlindCard';
@@ -6,7 +7,11 @@ import { TdbuBlindCard } from './cards/TdbuBlindCard';
 
 interface SectionGroupProps {
   section: GuestSectionView;
-  onDeviceAction: (deviceId: string, action: string, params?: Record<string, unknown>) => void;
+  onDeviceAction: (
+    deviceId: string,
+    action: string,
+    params?: Record<string, unknown>
+  ) => Promise<boolean> | void;
   onSectionAction: (sectionId: string, action: string) => void;
 }
 
@@ -27,6 +32,7 @@ export function SectionGroup({
   const lightsAndPlugs = section.devices.filter(
     (d) => d.kind === 'lamp' || d.kind === 'smart_plug'
   );
+  const automations = section.devices.filter((d) => d.kind === 'automation');
 
   return (
     <section className="space-y-3.5">
@@ -114,6 +120,18 @@ export function SectionGroup({
               />
             )
           )}
+        </div>
+      )}
+
+      {automations.length > 0 && (
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+          {automations.map((dev) => (
+            <AutomationCard
+              key={dev.id}
+              device={dev}
+              onAction={(action, params) => onDeviceAction(dev.id, action, params)}
+            />
+          ))}
         </div>
       )}
     </section>

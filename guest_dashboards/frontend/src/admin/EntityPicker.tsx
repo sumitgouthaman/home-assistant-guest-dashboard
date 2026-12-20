@@ -3,7 +3,7 @@ import { ChevronDown, ChevronRight, Check, Search, X } from 'lucide-react';
 import type { DeviceKind, PickerEntity } from '../shared/types';
 import { DeviceIcon } from '../shared/icons';
 
-type Tab = 'lamp' | 'smart_plug' | 'blind';
+type Tab = 'lamp' | 'smart_plug' | 'blind' | 'automation';
 
 interface EntityPickerProps {
   entities: PickerEntity[];
@@ -69,6 +69,11 @@ export function EntityPicker({
       label: 'Smart Plugs',
       count: entities.filter((e) => e.suggested_kind === 'smart_plug').length,
     },
+    {
+      key: 'automation',
+      label: 'Automations',
+      count: entities.filter((e) => e.suggested_kind === 'automation').length,
+    },
   ];
 
   const renderRow = (entity: PickerEntity) => {
@@ -87,7 +92,9 @@ export function EntityPicker({
                 ? 'bg-amber-50 text-amber-600 dark:bg-amber-500/15 dark:text-amber-400'
                 : entity.suggested_kind === 'smart_plug'
                   ? 'bg-emerald-50 text-emerald-600 dark:bg-emerald-500/15 dark:text-emerald-400'
-                  : 'bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300'
+                  : entity.suggested_kind === 'automation'
+                    ? 'bg-violet-50 text-violet-600 dark:bg-violet-500/15 dark:text-violet-400'
+                    : 'bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300'
           }`}
         >
           <DeviceIcon kind={entity.suggested_kind} />
@@ -153,7 +160,7 @@ export function EntityPicker({
           <div>
             <h3 className="text-base font-semibold">Add Device from Home Assistant</h3>
             <p className="text-xs text-slate-500 dark:text-slate-400">
-              Select lamps, smart plugs, or Motionblinds entities.
+              Select lamps, smart plugs, Motionblinds, or automations.
             </p>
           </div>
           <button
@@ -179,7 +186,7 @@ export function EntityPicker({
             />
           </div>
 
-          <div className="flex gap-1.5">
+          <div className="flex flex-wrap gap-1.5">
             {tabs.map((t) => (
               <button
                 key={t.key}

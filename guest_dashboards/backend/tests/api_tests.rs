@@ -509,3 +509,272 @@ async fn test_admin_status_reports_auth_mode() {
     assert_eq!(body["auth_mode"], "mock");
     assert!(body["internal_hostname"].is_null());
 }
+
+#[tokio::test]
+async fn test_automation_allowlist_and_skip_condition_and_migration() {
+    let (state, _tmp) = test_state(false);
+    let admin = build_admin_router(state.clone());
+    let guest = build_guest_router(state.clone());
+
+    // Entity picker includes automation.* entities with suggested_kind == "automation"
+    let ent_req = Request::builder().uri("/api/admin/entities").body(Body::empty()).unwrap();
+    let ent_body = json_body(admin.clone().oneshot(ent_req).await.unwrap()).await;
+    let entities = ent_body["entities"].as_array().expect("entities array");
+    let goodnight_ent = entities
+        .iter()
+        .find(|e| e["entity_id"] == "automation.guest_goodnight")
+        .expect("goodnight automation in picker");
+    assert_eq!(goodnight_ent["suggested_kind"], "automation");
+
+    // Domain mismatch validations rejected (400)
+    let bad_kind_req = Request::builder()
+        .method("POST")
+        .uri("/api/admin/dashboards")
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(Body::from(
+            json!({
+                "name": "Bad 1",
+                "hostnames": ["bad1.home.sumitgt.com"],
+                "sections": [{
+                    "name": "Room",
+                    "devices": [{ "entity_id": "light.guest_bedside_lamp", "kind": "automation", "display_name": "Wrong" }]
+                }]
+            })
+            .to_string(),
+        ))
+        .unwrap();
+    assert_eq!(admin.clone().oneshot(bad_kind_req).await.unwrap().status(), StatusCode::BAD_REQUEST);
+
+    let bad_domain_req = Request::builder()
+        .method("POST")
+        .uri("/api/admin/dashboards")
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(Body::from(
+            json!({
+                "name": "Bad 2",
+                "hostnames": ["bad2.home.sumitgt.com"],
+                "sections": [{
+                    "name": "Room",
+                    "devices": [{ "entity_id": "automation.guest_goodnight", "kind": "smart_plug", "display_name": "Wrong" }]
+                }]
+            })
+            .to_string(),
+        ))
+        .unwrap();
+    assert_eq!(admin.clone().oneshot(bad_domain_req).await.unwrap().status(), StatusCode::BAD_REQUEST);
+
+    // Create dashboard with two automations: skip_condition true and false
+    let create = Request::builder()
+        .method("POST")
+        .uri("/api/admin/dashboards")
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(Body::from(
+            json!({
+                "name": "Auto Suite",
+                "hostnames": ["auto.home.sumitgt.com"],
+                "enabled": true,
+                "sections": [{
+                    "name": "Guest Room",
+                    "show_quick_actions": true,
+                    "devices": [
+                        {
+                            "entity_id": "automation.guest_goodnight",
+                            "kind": "automation",
+                            "display_name": "Goodnight",
+                            "skip_condition": true
+                        },
+                        {
+                            "entity_id": "automation.guest_movie_mode",
+                            "kind": "automation",
+                            "display_name": "Movie Mode",
+                            "skip_condition": false
+                        }
+                    ]
+                }]
+            })
+            .to_string(),
+        ))
+        .unwrap();
+    let create_resp = admin.clone().oneshot(create).await.unwrap();
+    assert_eq!(create_resp.status(), StatusCode::CREATED);
+    let dash = json_body(create_resp).await;
+    let dash_id = dash["id"].as_str().unwrap().to_string();
+    let sec_id = dash["sections"][0]["id"].as_str().unwrap().to_string();
+    let goodnight_id = dash["sections"][0]["devices"][0]["id"].as_str().unwrap().to_string();
+    let movie_id = dash["sections"][0]["devices"][1]["id"].as_str().unwrap().to_string();
+
+    // Admin GET preserves both skip_condition flags
+    let admin_get = Request::builder()
+        .uri(format!("/api/admin/dashboards/{dash_id}"))
+        .body(Body::empty())
+        .unwrap();
+    let admin_dash = json_body(admin.clone().oneshot(admin_get).await.unwrap()).await;
+    assert_eq!(admin_dash["sections"][0]["devices"][0]["skip_condition"], true);
+    assert_eq!(admin_dash["sections"][0]["devices"][1]["skip_condition"], false);
+
+    // Guest GET hides entity_id and skip_condition
+    let guest_get = Request::builder()
+        .uri("/api/guest/dashboard")
+        .header(header::HOST, "auto.home.sumitgt.com")
+        .body(Body::empty())
+        .unwrap();
+    let guest_dash = json_body(guest.clone().oneshot(guest_get).await.unwrap()).await;
+    assert!(guest_dash["sections"][0]["devices"][0].get("entity_id").is_none());
+    assert!(guest_dash["sections"][0]["devices"][0].get("skip_condition").is_none());
+    assert!(guest_dash["sections"][0]["devices"][1].get("skip_condition").is_none());
+
+    // Trigger both automations; attempt to override skip_condition from guest params on movie_mode
+    let trig1 = Request::builder()
+        .method("POST")
+        .uri("/api/guest/action")
+        .header(header::HOST, "auto.home.sumitgt.com")
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(Body::from(
+            json!({ "device_id": goodnight_id, "action": "trigger" }).to_string(),
+        ))
+        .unwrap();
+    assert_eq!(guest.clone().oneshot(trig1).await.unwrap().status(), StatusCode::OK);
+
+    let trig2 = Request::builder()
+        .method("POST")
+        .uri("/api/guest/action")
+        .header(header::HOST, "auto.home.sumitgt.com")
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(Body::from(
+            json!({
+                "device_id": movie_id,
+                "action": "trigger",
+                "params": { "skip_condition": true }
+            })
+            .to_string(),
+        ))
+        .unwrap();
+    assert_eq!(guest.clone().oneshot(trig2).await.unwrap().status(), StatusCode::OK);
+
+    // Backend received admin-configured skip_condition values, ignoring guest params
+    let s1 = state.ha.get_state("automation.guest_goodnight").unwrap();
+    assert_eq!(s1.attributes["last_skip_condition"], true);
+    assert_eq!(s1.attributes["triggered_count"], 1);
+    let s2 = state.ha.get_state("automation.guest_movie_mode").unwrap();
+    assert_eq!(s2.attributes["last_skip_condition"], false);
+    assert_eq!(s2.attributes["triggered_count"], 1);
+
+    // Activity log records trigger action and admin-configured skip_condition
+    let act_req = Request::builder()
+        .uri(format!("/api/admin/activity?dashboard_id={dash_id}"))
+        .body(Body::empty())
+        .unwrap();
+    let act = json_body(admin.clone().oneshot(act_req).await.unwrap()).await;
+    assert_eq!(act["entries"][0]["action"], "trigger");
+    assert_eq!(act["entries"][0]["details"]["skip_condition"], false);
+    assert_eq!(act["entries"][1]["action"], "trigger");
+    assert_eq!(act["entries"][1]["details"]["skip_condition"], true);
+
+    // Section quick action does not trigger automations
+    let sec_act = Request::builder()
+        .method("POST")
+        .uri("/api/guest/section-action")
+        .header(header::HOST, "auto.home.sumitgt.com")
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(Body::from(
+            json!({ "section_id": sec_id, "action": "lights_off" }).to_string(),
+        ))
+        .unwrap();
+    let sec_body = json_body(guest.clone().oneshot(sec_act).await.unwrap()).await;
+    assert_eq!(sec_body["applied"], 0);
+    assert_eq!(
+        state.ha.get_state("automation.guest_goodnight").unwrap().attributes["triggered_count"],
+        1
+    );
+
+    // Disallowed actions on automations return 400
+    for forbidden_action in ["turn_off", "turn_on", "toggle"] {
+        let bad = Request::builder()
+            .method("POST")
+            .uri("/api/guest/action")
+            .header(header::HOST, "auto.home.sumitgt.com")
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(
+                json!({ "device_id": goodnight_id, "action": forbidden_action }).to_string(),
+            ))
+            .unwrap();
+        assert_eq!(
+            guest.clone().oneshot(bad).await.unwrap().status(),
+            StatusCode::BAD_REQUEST,
+            "action {forbidden_action} must be rejected"
+        );
+    }
+
+    // Legacy SQLite migration: 7-column devices table without skip_condition column
+    let legacy_tmp = tempfile::NamedTempFile::new().expect("legacy temp db");
+    {
+        let conn = rusqlite::Connection::open(legacy_tmp.path()).expect("open legacy sqlite");
+        conn.execute_batch(
+            "
+            CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+            CREATE TABLE dashboards (
+                id TEXT PRIMARY KEY,
+                name TEXT NOT NULL,
+                hostnames TEXT NOT NULL,
+                enabled INTEGER NOT NULL DEFAULT 1,
+                pin_hash TEXT,
+                pin_version INTEGER NOT NULL DEFAULT 1,
+                proxy_secret TEXT,
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL
+            );
+            CREATE TABLE sections (
+                id TEXT PRIMARY KEY,
+                dashboard_id TEXT NOT NULL REFERENCES dashboards(id) ON DELETE CASCADE,
+                name TEXT NOT NULL,
+                sort_order INTEGER NOT NULL,
+                show_quick_actions INTEGER NOT NULL DEFAULT 1
+            );
+            CREATE TABLE devices (
+                id TEXT PRIMARY KEY,
+                section_id TEXT NOT NULL REFERENCES sections(id) ON DELETE CASCADE,
+                entity_id TEXT NOT NULL,
+                kind TEXT NOT NULL,
+                display_name TEXT NOT NULL,
+                icon TEXT,
+                sort_order INTEGER NOT NULL
+            );
+            INSERT INTO dashboards VALUES ('d1', 'Legacy', '[\"legacy.local\"]', 1, NULL, 1, NULL, '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z');
+            INSERT INTO sections VALUES ('s1', 'd1', 'Room', 0, 1);
+            INSERT INTO devices VALUES ('dev1', 's1', 'automation.guest_goodnight', 'automation', 'Legacy Auto', 'moon', 0);
+            ",
+        )
+        .expect("seed legacy schema");
+    }
+
+    let migrated_db = Database::open(legacy_tmp.path()).expect("migrate legacy db");
+    let loaded = migrated_db.get_dashboard("d1").expect("load migrated dashboard");
+    assert_eq!(loaded.sections[0].devices[0].skip_condition, true);
+
+    migrated_db
+        .update_dashboard(
+            "d1",
+            serde_json::from_value(json!({
+                "name": "Legacy",
+                "hostnames": ["legacy.local"],
+                "enabled": true,
+                "sections": [{
+                    "id": "s1",
+                    "name": "Room",
+                    "show_quick_actions": true,
+                    "devices": [{
+                        "id": "dev1",
+                        "entity_id": "automation.guest_goodnight",
+                        "kind": "automation",
+                        "display_name": "Legacy Auto",
+                        "icon": "moon",
+                        "skip_condition": false
+                    }]
+                }]
+            }))
+            .unwrap(),
+        )
+        .expect("update migrated dashboard");
+    let reloaded = migrated_db.get_dashboard("d1").expect("reload migrated dashboard");
+    assert_eq!(reloaded.sections[0].devices[0].skip_condition, false);
+}

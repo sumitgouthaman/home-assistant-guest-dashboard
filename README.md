@@ -1,6 +1,6 @@
 # Home Assistant Guest Dashboards
 
-A lightweight, secure Home Assistant App (Add-on) that lets admins deploy **Host-header routed guest dashboards** with a clean, mobile-first PWA built for **lamps**, **smart plugs**, and **Motionblinds (including interactive Top-Down / Bottom-Up TDBU blinds)**.
+A lightweight, secure Home Assistant App (Add-on) that lets admins deploy **Host-header routed guest dashboards** with a clean, mobile-first PWA built for **lamps**, **smart plugs**, **Motionblinds (including interactive Top-Down / Bottom-Up TDBU blinds)**, and **allowlisted automations**.
 
 Built with a **Rust (Axum + Tokio + SQLite)** backend and a **React + TypeScript + Tailwind (Vite)** frontend.
 

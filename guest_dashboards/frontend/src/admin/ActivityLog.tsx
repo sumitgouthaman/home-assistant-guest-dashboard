@@ -39,6 +39,10 @@ function formatAction(entry: ActivityEntry): string {
       return 'Set to privacy';
     case 'stop':
       return 'Stopped';
+    case 'trigger':
+      return d.skip_condition === false
+        ? 'Triggered (check conditions)'
+        : 'Triggered (skip conditions)';
     default:
       return entry.action.replace(/_/g, ' ');
   }

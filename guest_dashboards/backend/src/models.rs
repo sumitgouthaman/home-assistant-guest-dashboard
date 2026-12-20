@@ -36,6 +36,7 @@ pub enum DeviceKind {
     SmartPlug,
     Blind,
     TdbuBlind,
+    Automation,
 }
 
 impl DeviceKind {
@@ -45,6 +46,7 @@ impl DeviceKind {
             DeviceKind::SmartPlug => "smart_plug",
             DeviceKind::Blind => "blind",
             DeviceKind::TdbuBlind => "tdbu_blind",
+            DeviceKind::Automation => "automation",
         }
     }
 
@@ -54,6 +56,7 @@ impl DeviceKind {
             "smart_plug" => Some(DeviceKind::SmartPlug),
             "blind" => Some(DeviceKind::Blind),
             "tdbu_blind" => Some(DeviceKind::TdbuBlind),
+            "automation" => Some(DeviceKind::Automation),
             _ => None,
         }
     }
@@ -109,6 +112,8 @@ pub struct DeviceConfig {
     pub display_name: String,
     pub icon: Option<String>,
     pub sort_order: i64,
+    #[serde(default = "default_true")]
+    pub skip_condition: bool,
 }
 
 /// Admin payload to create/update a dashboard.
@@ -152,6 +157,8 @@ pub struct SaveDeviceRequest {
     pub display_name: String,
     #[serde(default)]
     pub icon: Option<String>,
+    #[serde(default = "default_true")]
+    pub skip_condition: bool,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -211,6 +218,8 @@ pub struct GuestDeviceState {
     // Lamp / Smart Plug
     #[serde(skip_serializing_if = "Option::is_none")]
     pub is_on: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub is_running: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub brightness_pct: Option<u8>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -300,6 +309,7 @@ pub fn sanitize_device_state(kind: DeviceKind, entity: Option<&EntityState>) -> 
             available: false,
             state: "unavailable".into(),
             is_on: None,
+            is_running: None,
             brightness_pct: None,
             supports_brightness: None,
             supports_color_temp: None,
@@ -400,6 +410,7 @@ pub fn sanitize_device_state(kind: DeviceKind, entity: Option<&EntityState>) -> 
                 available,
                 state: e.state.clone(),
                 is_on: Some(is_on),
+                is_running: None,
                 brightness_pct: if supports_brightness {
                     Some(brightness_pct.unwrap_or(if is_on { 100 } else { 0 }))
                 } else {
@@ -425,6 +436,7 @@ pub fn sanitize_device_state(kind: DeviceKind, entity: Option<&EntityState>) -> 
             available,
             state: e.state.clone(),
             is_on: Some(e.state == "on"),
+            is_running: None,
             brightness_pct: None,
             supports_brightness: None,
             supports_color_temp: None,
@@ -462,6 +474,7 @@ pub fn sanitize_device_state(kind: DeviceKind, entity: Option<&EntityState>) -> 
                 available,
                 state: e.state.clone(),
                 is_on: None,
+                is_running: None,
                 brightness_pct: None,
                 supports_brightness: None,
                 supports_color_temp: None,
@@ -496,6 +509,7 @@ pub fn sanitize_device_state(kind: DeviceKind, entity: Option<&EntityState>) -> 
                 available,
                 state: e.state.clone(),
                 is_on: None,
+                is_running: None,
                 brightness_pct: None,
                 supports_brightness: None,
                 supports_color_temp: None,
@@ -511,6 +525,33 @@ pub fn sanitize_device_state(kind: DeviceKind, entity: Option<&EntityState>) -> 
                 top_position: Some(top),
                 bottom_position: Some(bottom),
                 width: Some(actual_width),
+            }
+        }
+        DeviceKind::Automation => {
+            let is_running = attrs
+                .get("current")
+                .and_then(|v| v.as_u64())
+                .is_some_and(|c| c > 0);
+            GuestDeviceState {
+                available,
+                state: e.state.clone(),
+                is_on: None,
+                is_running: Some(is_running),
+                brightness_pct: None,
+                supports_brightness: None,
+                supports_color_temp: None,
+                color_temp_kelvin: None,
+                min_color_temp_kelvin: None,
+                max_color_temp_kelvin: None,
+                supports_color: None,
+                rgb_color: None,
+                position: None,
+                supports_position: None,
+                supports_tilt: None,
+                tilt_position: None,
+                top_position: None,
+                bottom_position: None,
+                width: None,
             }
         }
     }
@@ -534,7 +575,7 @@ pub fn build_picker_entities(states: &[EntityState]) -> Vec<PickerEntity> {
     let mut out = Vec::new();
     for s in states {
         let domain = s.domain();
-        if !matches!(domain, "light" | "switch" | "input_boolean" | "cover") {
+        if !matches!(domain, "light" | "switch" | "input_boolean" | "cover" | "automation") {
             continue;
         }
 
@@ -545,6 +586,7 @@ pub fn build_picker_entities(states: &[EntityState]) -> Vec<PickerEntity> {
         let suggested_kind = match domain {
             "light" => DeviceKind::Lamp,
             "switch" | "input_boolean" => DeviceKind::SmartPlug,
+            "automation" => DeviceKind::Automation,
             "cover" => {
                 let has_width = attrs.get("width").is_some();
                 let has_abs = attrs.get("absolute_position").is_some();

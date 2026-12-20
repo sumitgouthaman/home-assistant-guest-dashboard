@@ -1,4 +1,4 @@
-export type DeviceKind = 'lamp' | 'smart_plug' | 'blind' | 'tdbu_blind';
+export type DeviceKind = 'lamp' | 'smart_plug' | 'blind' | 'tdbu_blind' | 'automation';
 
 export interface AdminStatus {
   ha_connected: boolean;
@@ -31,6 +31,7 @@ export interface DeviceConfig {
   display_name: string;
   icon?: string | null;
   sort_order?: number;
+  skip_condition?: boolean;
 }
 
 export interface SectionConfig {
@@ -71,6 +72,7 @@ export interface SaveDashboardRequest {
       kind: DeviceKind;
       display_name: string;
       icon?: string | null;
+      skip_condition?: boolean;
     }>;
   }>;
 }
@@ -107,6 +109,7 @@ export interface GuestDeviceState {
   available: boolean;
   state: string;
   is_on?: boolean;
+  is_running?: boolean;
   brightness_pct?: number;
   supports_brightness?: boolean;
   supports_color_temp?: boolean;

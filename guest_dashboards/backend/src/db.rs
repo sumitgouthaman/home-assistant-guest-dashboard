@@ -84,7 +84,8 @@ impl Database {
                 kind TEXT NOT NULL,
                 display_name TEXT NOT NULL,
                 icon TEXT,
-                sort_order INTEGER NOT NULL
+                sort_order INTEGER NOT NULL,
+                skip_condition INTEGER NOT NULL DEFAULT 1
             );
 
             CREATE TABLE IF NOT EXISTS activity_log (
@@ -105,6 +106,25 @@ impl Database {
             CREATE INDEX IF NOT EXISTS idx_activity_ts ON activity_log(id DESC);
             ",
         )?;
+
+        let has_skip_condition = {
+            let mut stmt = conn.prepare("PRAGMA table_info(devices)")?;
+            let cols = stmt.query_map([], |row| row.get::<_, String>(1))?;
+            let mut found = false;
+            for col in cols {
+                if col? == "skip_condition" {
+                    found = true;
+                    break;
+                }
+            }
+            found
+        };
+        if !has_skip_condition {
+            conn.execute(
+                "ALTER TABLE devices ADD COLUMN skip_condition INTEGER NOT NULL DEFAULT 1",
+                [],
+            )?;
+        }
 
         let secret_hex: String = match conn
             .query_row(
@@ -424,6 +444,7 @@ impl Database {
                             kind: DeviceKind::TdbuBlind,
                             display_name: "Bedroom Window".into(),
                             icon: Some("tdbu".into()),
+                            skip_condition: true,
                         },
                         SaveDeviceRequest {
                             id: None,
@@ -431,6 +452,7 @@ impl Database {
                             kind: DeviceKind::Lamp,
                             display_name: "Bedside Lamp".into(),
                             icon: Some("lamp".into()),
+                            skip_condition: true,
                         },
                         SaveDeviceRequest {
                             id: None,
@@ -438,6 +460,7 @@ impl Database {
                             kind: DeviceKind::Lamp,
                             display_name: "Reading Lamp".into(),
                             icon: Some("lamp".into()),
+                            skip_condition: true,
                         },
                         SaveDeviceRequest {
                             id: None,
@@ -445,6 +468,15 @@ impl Database {
                             kind: DeviceKind::SmartPlug,
                             display_name: "Box Fan".into(),
                             icon: Some("fan".into()),
+                            skip_condition: true,
+                        },
+                        SaveDeviceRequest {
+                            id: None,
+                            entity_id: "automation.guest_goodnight".into(),
+                            kind: DeviceKind::Automation,
+                            display_name: "Goodnight Routine".into(),
+                            icon: Some("moon".into()),
+                            skip_condition: true,
                         },
                     ],
                 },
@@ -459,6 +491,7 @@ impl Database {
                             kind: DeviceKind::TdbuBlind,
                             display_name: "Bay Window".into(),
                             icon: Some("tdbu".into()),
+                            skip_condition: true,
                         },
                         SaveDeviceRequest {
                             id: None,
@@ -466,6 +499,7 @@ impl Database {
                             kind: DeviceKind::Blind,
                             display_name: "Patio Shade".into(),
                             icon: Some("blinds".into()),
+                            skip_condition: true,
                         },
                         SaveDeviceRequest {
                             id: None,
@@ -473,6 +507,7 @@ impl Database {
                             kind: DeviceKind::Lamp,
                             display_name: "Floor Lamp".into(),
                             icon: Some("lamp".into()),
+                            skip_condition: true,
                         },
                         SaveDeviceRequest {
                             id: None,
@@ -480,6 +515,7 @@ impl Database {
                             kind: DeviceKind::SmartPlug,
                             display_name: "Espresso Maker".into(),
                             icon: Some("coffee".into()),
+                            skip_condition: true,
                         },
                     ],
                 },
@@ -545,7 +581,7 @@ impl Database {
         for s in sec_rows {
             let mut sec = s?;
             let mut dev_stmt = conn.prepare(
-                "SELECT id, section_id, entity_id, kind, display_name, icon, sort_order
+                "SELECT id, section_id, entity_id, kind, display_name, icon, sort_order, skip_condition
                  FROM devices WHERE section_id = ?1 ORDER BY sort_order ASC",
             )?;
             let dev_rows = dev_stmt.query_map(params![sec.id], |row| {
@@ -559,6 +595,7 @@ impl Database {
                     display_name: row.get(4)?,
                     icon: row.get(5)?,
                     sort_order: row.get(6)?,
+                    skip_condition: row.get::<_, i64>(7)? != 0,
                 })
             })?;
             for d in dev_rows {
@@ -652,6 +689,16 @@ impl Database {
                         "Device entity_id and display_name are required".into(),
                     ));
                 }
+                if dev.kind == DeviceKind::Automation && !entity_id.starts_with("automation.") {
+                    return Err(DbError::Validation(
+                        "Automation devices must use an automation.* entity_id".into(),
+                    ));
+                }
+                if entity_id.starts_with("automation.") && dev.kind != DeviceKind::Automation {
+                    return Err(DbError::Validation(
+                        "automation.* entities must use kind 'automation'".into(),
+                    ));
+                }
                 let dev_id = dev
                     .id
                     .as_deref()
@@ -659,8 +706,8 @@ impl Database {
                     .map(|s| s.to_string())
                     .unwrap_or_else(|| Uuid::new_v4().to_string());
                 tx.execute(
-                    "INSERT INTO devices (id, section_id, entity_id, kind, display_name, icon, sort_order)
-                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+                    "INSERT INTO devices (id, section_id, entity_id, kind, display_name, icon, sort_order, skip_condition)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
                     params![
                         dev_id,
                         sec_id,
@@ -668,7 +715,8 @@ impl Database {
                         dev.kind.as_str(),
                         display_name,
                         dev.icon.as_deref().filter(|s| !s.trim().is_empty()),
-                        d_idx as i64
+                        d_idx as i64,
+                        if dev.skip_condition { 1 } else { 0 }
                     ],
                 )?;
             }
