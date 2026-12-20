@@ -57,7 +57,7 @@ export function AutomationCard({ device, onAction }: AutomationCardProps) {
       type="button"
       disabled={!available || busy}
       onClick={handleTrigger}
-      className={`w-full text-left rounded-3xl p-4 border transition-all active:scale-[0.98] flex items-center justify-between gap-3 min-h-[76px] ${
+      className={`w-full h-full text-left rounded-3xl p-4 border transition-all active:scale-[0.98] flex items-center justify-between gap-3 min-h-[76px] ${
         !available
           ? 'opacity-50 cursor-not-allowed bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800'
           : active || triggered
@@ -65,9 +65,9 @@ export function AutomationCard({ device, onAction }: AutomationCardProps) {
             : 'bg-white/80 dark:bg-slate-900/70 border-slate-200/80 dark:border-slate-800 hover:bg-white dark:hover:bg-slate-900'
       }`}
     >
-      <div className="flex items-center gap-3.5 min-w-0">
+      <div className="flex items-center gap-3 min-w-0 flex-1">
         <div
-          className={`w-12 h-12 rounded-2xl flex items-center justify-center shrink-0 transition-colors ${
+          className={`w-11 h-11 rounded-2xl flex items-center justify-center shrink-0 transition-colors ${
             active || triggered
               ? 'bg-violet-500 text-white shadow-sm'
               : 'bg-violet-50 text-violet-600 dark:bg-violet-500/15 dark:text-violet-400'
@@ -75,8 +75,8 @@ export function AutomationCard({ device, onAction }: AutomationCardProps) {
         >
           <DeviceIcon icon={device.icon} kind={device.kind} className="w-5 h-5" />
         </div>
-        <div className="min-w-0">
-          <div className="font-semibold text-[15px] text-slate-900 dark:text-slate-100 truncate">
+        <div className="min-w-0 flex-1">
+          <div className="font-semibold text-[15px] leading-snug text-slate-900 dark:text-slate-100 break-words [overflow-wrap:anywhere]">
             {device.display_name}
           </div>
           <div
@@ -94,7 +94,7 @@ export function AutomationCard({ device, onAction }: AutomationCardProps) {
       </div>
 
       <span
-        className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-medium shrink-0 transition-colors ${
+        className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full text-xs font-medium shrink-0 transition-colors ${
           !available
             ? 'bg-slate-100 text-slate-400 dark:bg-slate-800 dark:text-slate-500'
             : triggered

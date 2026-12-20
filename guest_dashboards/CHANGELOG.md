@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.3.1
+
+### Fixes
+
+- Long automation names now wrap cleanly across multiple lines on guest automation cards and in the admin entity picker instead of truncating with an ellipsis.
+
 ## 0.3.0
 
 ### Features

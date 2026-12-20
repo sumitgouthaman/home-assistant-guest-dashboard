@@ -539,7 +539,7 @@ location /api/guest/stream {
                       <DeviceIcon icon={dev.icon} kind={dev.kind} className="w-4 h-4" />
                     </div>
 
-                    <div className="flex-1 min-w-[150px]">
+                    <div className="flex-1 min-w-[220px] sm:min-w-[260px]">
                       <input
                         type="text"
                         value={dev.display_name}
