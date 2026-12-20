@@ -1,7 +1,7 @@
 name: "Guest Dashboards"
-version: "0.2.2"
+version: "0.3.0"
 slug: "guest_dashboards"
-description: "Host-routed guest dashboards for lamps, smart plugs, and Motionblinds (including TDBU)"
+description: "Host-routed guest dashboards for lamps, smart plugs, Motionblinds (including TDBU), and automations"
 url: "https://github.com/sumitgouthaman/home-assistant-guest-dashboard"
 image: "ghcr.io/sumitgouthaman/home-assistant-guest-dashboard"
 arch:
