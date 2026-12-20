@@ -1,7 +1,9 @@
-import { useEffect, useRef, useState, type PointerEvent } from 'react';
+import { useCallback, useEffect, useRef, useState, type PointerEvent } from 'react';
 import { GripHorizontal, Square } from 'lucide-react';
 import { clampTdbu, describeTdbu } from '../../shared/tdbu';
 import type { GuestDeviceView } from '../../shared/types';
+import { useTouchOrMobile } from '../useTouchOrMobile';
+import { BlindControlModal, BlindTile } from './BlindControlModal';
 
 interface TdbuBlindCardProps {
   device: GuestDeviceView;
@@ -10,9 +12,13 @@ interface TdbuBlindCardProps {
 
 type DragMode = 'top' | 'bottom' | 'band' | null;
 
+const RAIL_HEIGHT_PX = 12;
+
 export function TdbuBlindCard({ device, onAction }: TdbuBlindCardProps) {
   const s = device.state;
   const available = s.available;
+  const isCompact = useTouchOrMobile();
+  const [modalOpen, setModalOpen] = useState(false);
   const windowRef = useRef<HTMLDivElement>(null);
 
   const [rails, setRails] = useState<{ top: number; bottom: number }>(() =>
@@ -28,17 +34,18 @@ export function TdbuBlindCard({ device, onAction }: TdbuBlindCardProps) {
   latestRails.current = rails;
 
   useEffect(() => {
+    if (!isCompact) {
+      setModalOpen(false);
+    }
+  }, [isCompact]);
+
+  useEffect(() => {
     if (!dragMode && s.top_position !== undefined && s.bottom_position !== undefined) {
       setRails(clampTdbu(s.top_position, s.bottom_position));
     }
   }, [s.top_position, s.bottom_position, dragMode]);
 
-  const pctFromClientY = (clientY: number) => {
-    const rect = windowRef.current?.getBoundingClientRect();
-    if (!rect || rect.height === 0) return 50;
-    const rel = (rect.bottom - clientY) / rect.height;
-    return Math.round(Math.max(0, Math.min(100, rel * 100)));
-  };
+  const closeModal = useCallback(() => setModalOpen(false), []);
 
   const beginDrag = (mode: DragMode, e: PointerEvent<HTMLElement>) => {
     if (!available || !mode) return;
@@ -54,17 +61,21 @@ export function TdbuBlindCard({ device, onAction }: TdbuBlindCardProps) {
 
   const handleMove = (e: PointerEvent<HTMLElement>) => {
     if (!dragMode) return;
-    const rect = windowRef.current?.getBoundingClientRect();
-    if (!rect || rect.height === 0) return;
+    const el = windowRef.current;
+    if (!el) return;
+    const travelPx = Math.max(1, el.clientHeight - RAIL_HEIGHT_PX * 2);
+    const deltaPct = ((dragOrigin.current.startY - e.clientY) / travelPx) * 100;
 
     if (dragMode === 'top') {
-      const nextTop = pctFromClientY(e.clientY);
+      const nextTop = Math.round(dragOrigin.current.startTop + deltaPct);
       setRails(clampTdbu(nextTop, dragOrigin.current.startBottom));
     } else if (dragMode === 'bottom') {
-      const nextBottom = pctFromClientY(e.clientY);
+      const nextBottom = Math.min(
+        dragOrigin.current.startTop,
+        Math.round(dragOrigin.current.startBottom + deltaPct)
+      );
       setRails(clampTdbu(dragOrigin.current.startTop, nextBottom));
     } else if (dragMode === 'band') {
-      const deltaPct = ((dragOrigin.current.startY - e.clientY) / rect.height) * 100;
       const width = dragOrigin.current.startTop - dragOrigin.current.startBottom;
       let nextBottom = dragOrigin.current.startBottom + deltaPct;
       nextBottom = Math.max(0, Math.min(100 - width, nextBottom));
@@ -76,8 +87,18 @@ export function TdbuBlindCard({ device, onAction }: TdbuBlindCardProps) {
   const endDrag = () => {
     if (!dragMode) return;
     const final = latestRails.current;
+    const { startTop, startBottom } = dragOrigin.current;
     setDragMode(null);
-    onAction('set_tdbu', { top: final.top, bottom: final.bottom });
+    if (final.top !== startTop || final.bottom !== startBottom) {
+      onAction('set_tdbu', { top: final.top, bottom: final.bottom });
+    }
+  };
+
+  const cancelDrag = () => {
+    if (!dragMode) return;
+    const { startTop, startBottom } = dragOrigin.current;
+    setDragMode(null);
+    setRails({ top: startTop, bottom: startBottom });
   };
 
   const applyPreset = (top: number, bottom: number) => {
@@ -87,38 +108,33 @@ export function TdbuBlindCard({ device, onAction }: TdbuBlindCardProps) {
 
   const width = Math.max(0, rails.top - rails.bottom);
   const label = !available ? 'Unavailable' : describeTdbu(rails.top, rails.bottom);
+  const subtitle = available
+    ? `${label} · Top ${rails.top}% · Bottom ${rails.bottom}%`
+    : 'Unavailable';
   const isPrivacy = rails.bottom <= 2 && rails.top >= 45 && rails.top <= 55;
   const isOpen = width <= 2;
   const isClosed = width >= 98;
 
-  // Handle positions inside window (visual offset clamped so handles stay reachable even at 0% or 100%)
-  const visualHeightPct = Math.max(0, rails.top - rails.bottom);
+  // Map 0..100% into the travel range inside the frame so both 12px rails remain
+  // completely visible at 0% and 100%, stack cleanly when width == 0, and stay flush
+  // with the pleated fabric band between them.
+  const travelSpace = `(100% - ${RAIL_HEIGHT_PX * 2}px)`;
+  const bottomRailBottom = `calc(${travelSpace} * ${rails.bottom / 100})`;
+  const topRailBottom = `calc(${RAIL_HEIGHT_PX}px + ${travelSpace} * ${rails.top / 100})`;
+  const bandHeight = `calc(${travelSpace} * ${width / 100})`;
 
-  return (
-    <div
-      className={`rounded-3xl p-4 border bg-white dark:bg-slate-900 border-slate-200/80 dark:border-slate-800 shadow-soft dark:shadow-soft-dark flex flex-col gap-3.5 ${
-        !available ? 'opacity-50' : ''
-      }`}
-    >
-      <div className="flex items-start justify-between gap-2">
-        <div className="min-w-0">
-          <h3 className="font-semibold text-[15px] text-slate-900 dark:text-slate-100 truncate">
-            {device.display_name}
-          </h3>
-          <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5 tabular-nums">
-            {available ? `${label} · Top ${rails.top}% · Bottom ${rails.bottom}%` : 'Unavailable'}
-          </p>
-        </div>
-        <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold uppercase tracking-wide bg-sky-50 text-sky-700 dark:bg-sky-500/15 dark:text-sky-300 shrink-0">
-          TDBU
-        </span>
-      </div>
+  // Expand touch hit-areas inward when rails have room between them, shrinking to 0
+  // as rails meet so neither handle steals touches from the other when stacked.
+  const outwardPadPx = 14;
+  const inwardPadPx = Math.min(14, Math.floor(width * 0.8));
 
+  const renderControls = (windowHeightClass: string) => (
+    <>
       {/* Hero interactive dual-rail window frame */}
       <div
         ref={windowRef}
         style={{ touchAction: 'none' }}
-        className="relative h-56 w-full rounded-2xl overflow-hidden border-[3px] border-slate-300 dark:border-slate-700 select-none bg-gradient-to-b from-sky-400 via-sky-200 to-amber-50 dark:from-slate-900 dark:via-indigo-950 dark:to-slate-900"
+        className={`relative ${windowHeightClass} w-full rounded-2xl overflow-hidden border-[3px] border-slate-300 dark:border-slate-700 select-none bg-gradient-to-b from-sky-400 via-sky-200 to-amber-50 dark:from-slate-900 dark:via-indigo-950 dark:to-slate-900`}
       >
         {/* Subtle sun / moon glow */}
         <div className="pointer-events-none absolute top-4 right-5 w-10 h-10 rounded-full bg-amber-100/80 blur-sm dark:bg-indigo-200/20" />
@@ -131,16 +147,16 @@ export function TdbuBlindCard({ device, onAction }: TdbuBlindCardProps) {
           <div className="h-[2px] w-full bg-white/45 dark:bg-white/10" />
         </div>
 
-        {/* Draggable cellular fabric band between bottom% and top% */}
+        {/* Draggable cellular fabric band strictly between bottom rail and top rail */}
         <div
           onPointerDown={(e) => beginDrag('band', e)}
           onPointerMove={handleMove}
           onPointerUp={endDrag}
-          onPointerCancel={endDrag}
+          onPointerCancel={cancelDrag}
           className="absolute left-0 right-0 shade-pleats-light dark:shade-pleats-dark shadow-lg cursor-grab active:cursor-grabbing flex items-center justify-center transition-all"
           style={{
-            bottom: `${rails.bottom}%`,
-            height: `${visualHeightPct}%`,
+            bottom: `calc(${RAIL_HEIGHT_PX}px + ${travelSpace} * ${rails.bottom / 100})`,
+            height: bandHeight,
             transitionDuration: dragMode ? '0ms' : '240ms',
           }}
         >
@@ -159,10 +175,12 @@ export function TdbuBlindCard({ device, onAction }: TdbuBlindCardProps) {
           onPointerDown={(e) => beginDrag('top', e)}
           onPointerMove={handleMove}
           onPointerUp={endDrag}
-          onPointerCancel={endDrag}
-          className="absolute left-0 right-0 h-8 -translate-y-1/2 flex items-center justify-center cursor-ns-resize z-20 transition-all group"
+          onPointerCancel={cancelDrag}
+          className="absolute left-0 right-0 flex items-center justify-center cursor-ns-resize z-20 transition-all group"
           style={{
-            bottom: `calc(${rails.top}% - 16px)`,
+            bottom: `calc(${topRailBottom} - ${inwardPadPx}px)`,
+            paddingTop: `${outwardPadPx}px`,
+            paddingBottom: `${inwardPadPx}px`,
             transitionDuration: dragMode ? '0ms' : '240ms',
           }}
         >
@@ -178,10 +196,12 @@ export function TdbuBlindCard({ device, onAction }: TdbuBlindCardProps) {
           onPointerDown={(e) => beginDrag('bottom', e)}
           onPointerMove={handleMove}
           onPointerUp={endDrag}
-          onPointerCancel={endDrag}
-          className="absolute left-0 right-0 h-8 translate-y-1/2 flex items-center justify-center cursor-ns-resize z-20 transition-all group"
+          onPointerCancel={cancelDrag}
+          className="absolute left-0 right-0 flex items-center justify-center cursor-ns-resize z-20 transition-all group"
           style={{
-            bottom: `calc(${rails.bottom}% + 16px)`,
+            bottom: `calc(${bottomRailBottom} - ${outwardPadPx}px)`,
+            paddingTop: `${inwardPadPx}px`,
+            paddingBottom: `${outwardPadPx}px`,
             transitionDuration: dragMode ? '0ms' : '240ms',
           }}
         >
@@ -246,6 +266,58 @@ export function TdbuBlindCard({ device, onAction }: TdbuBlindCardProps) {
           <Square className="w-3.5 h-3.5" /> Stop
         </button>
       </div>
+    </>
+  );
+
+  if (isCompact) {
+    return (
+      <>
+        <BlindTile
+          displayName={device.display_name}
+          subtitle={subtitle}
+          badgeLabel="TDBU"
+          badgeTone="sky"
+          available={available}
+          preview={{ kind: 'tdbu', top: rails.top, bottom: rails.bottom }}
+          onOpen={() => setModalOpen(true)}
+        />
+        {modalOpen && (
+          <BlindControlModal
+            displayName={device.display_name}
+            subtitle={subtitle}
+            badgeLabel="TDBU"
+            badgeTone="sky"
+            available={available}
+            onClose={closeModal}
+          >
+            {renderControls('h-72')}
+          </BlindControlModal>
+        )}
+      </>
+    );
+  }
+
+  return (
+    <div
+      className={`rounded-3xl p-4 border bg-white dark:bg-slate-900 border-slate-200/80 dark:border-slate-800 shadow-soft dark:shadow-soft-dark flex flex-col gap-3.5 ${
+        !available ? 'opacity-50' : ''
+      }`}
+    >
+      <div className="flex items-start justify-between gap-2">
+        <div className="min-w-0">
+          <h3 className="font-semibold text-[15px] text-slate-900 dark:text-slate-100 truncate">
+            {device.display_name}
+          </h3>
+          <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5 tabular-nums">
+            {subtitle}
+          </p>
+        </div>
+        <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold uppercase tracking-wide bg-sky-50 text-sky-700 dark:bg-sky-500/15 dark:text-sky-300 shrink-0">
+          TDBU
+        </span>
+      </div>
+
+      {renderControls('h-56')}
     </div>
   );
 }
